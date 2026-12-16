@@ -258,7 +258,7 @@
 | `tools/check_md.py`、`tools/check_docs.py` | 文档自检：前者查围栏/路径/过时表述，后者把**全部 md 的关键数字与实际产物对齐**（参数量、固件体积、各版评测分数、检索 loss） |
 | `tools/gen_compile_commands.py` | 生成仓库根的 `compile_commands.json`（编辑器代码提示数据），见「编辑器配置与代码提示」一节 |
 | `tools/bench_teacher_real.py` | 用**真实提示词**测教师服务吞吐（4 线程 / max_tokens 200，与生产同口径）。`scripts/bench_teacher_conc.py` 用的是 8 条五个字的短问题，测出来是纯 decode 上限（59.3 tok/s），**不能拿来跟生产日志里的 37.8 比** |
-| `tools/publish_all.py` | 一键发布：代码推 GitHub+Gitee、模型传 Hugging Face+ModelScope。**已 gitignore**（内嵌魔搭令牌），换机器要自己重建 |
+| `tools/publish_all.py` | 一键发布：代码推 GitHub+Gitee、模型传 Hugging Face+ModelScope。**已 gitignore**（内嵌魔搭令牌），换机器要自己重建。模型仓库的 `esp32/README.txt` 由 `weights/esp32_README.txt` 单独维护并覆盖上传（5.0-embed 导出目录本身没有 README） |
 | `tools/dequant_model_bin.py` | 把板端 `model.bin`（Q4/fp16）反量化回 HF 目录，供继续训练/评测；Q4 舍入误差保留，不改导出本身 |
 
 > **历史目录已删除（2026-10-15）**：v1（原 `student/`）、v2、v3.19 与全部 v3 历史版本

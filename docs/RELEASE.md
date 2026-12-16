@@ -196,6 +196,9 @@ python tools\verify_weights.py --strict
 - 发布渠道：权重与模型卡上传 Hugging Face / ModelScope（仓库根 = PC 权重，`esp32/` = 板端导出），
   公开 Release 包含 ESP32 发布包与 PC 离线验证/训练资产包（`tools/publish_all.py` 统一发布）；
   但远端副本不等于离线备份，`weights/manifest.json` 仍是本机权威校验清单。
+- 模型仓库的 `esp32/README.txt` 以 `weights/esp32_README.txt` 为准：5.0-embed 导出目录只有 5 个
+  模型文件、没有 README；`tools/publish_all.py` 会在 `esp32/*` 之外单独覆盖上传这份说明，
+  避免仓库里残留 4.0-embed 的旧板端说明（2026-12-16 已修复并复核）。
 - 5.0-embed 不能只靠 `v5/5.0/`（或 release zip 里的 HF 权重）复现：还需要 `v4` 上游资产
   （`4.0-20261018B`、`base_v319b6_deq`、`mlp_a1.5`），它们不在公开 PC 包内。
 - 公开数据集包只含两份教师蒸馏数据（旧教师 34,143 + Qwen4 31,245）；完整 `data/` 语料、
