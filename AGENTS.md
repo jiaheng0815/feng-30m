@@ -232,7 +232,7 @@
 改动发布物时记得同步：`docs/USAGE.md`（下载/推理/烧录说明）、Release 包内 `weights/`、`datasets/` 的清单，
 以及 GGUF 的 chat template（用 `$FENG_LLAMA_DIR\gguf-py\gguf\scripts\gguf_new_metadata.py --chat-template-file` 写入）。
 
-**离线最小备份（2026-12-16）**：离线盘 backup/feng-30m-v5.0/feng-5.0-release-20261216.tar.gz（14 个条目 = 12 文件 + 2 目录：`board/model_export_5.0-embed/` 5 文件、`v5/5.0/` 6 文件、`weights/manifest.json` 1 文件；122,826,069 B，sha256 5EF959BF9B107BE537581C3C19E30C751841455EF082E7634DABE44D7DEB0C92）。
+**离线最小备份（2026-12-16）**：离线盘 backup/feng-30m-v5.0/feng-5.0-release-20261216.tar.gz（14 个条目 = 12 文件 + 2 目录：`board/model_export_5.0-embed/` 5 文件、`v5/5.0/` 6 文件、`weights/manifest.json` 1 文件；122,826,067 B，sha256 1C222D7B36E719B1C47EDAA05F9459EEFEC035D0DC9D8A3702CF6A3953108564，内含 commit_at_release=fb4de30 的最终 manifest）。
 
 ## 3. 目录地图
 

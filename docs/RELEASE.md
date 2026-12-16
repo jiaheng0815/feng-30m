@@ -93,11 +93,11 @@ tar -czf feng-5.0-full-$(date +%Y%m%d).tar.gz board/model_export_5.0-embed v5 v4
 放到了外置硬盘 / 对象存储 / HuggingFace 私有仓库后，**在下面登记位置**（别只存在脑子里）。
 **最小发布集已于 2026-12-16 落盘**：`tar -tzf` 实测 14 个条目（= 12 文件 + 2 目录：
 `board/model_export_5.0-embed/` 5 文件、`v5/5.0/` 6 文件、`weights/manifest.json`），
-SHA256 与上表规模核对一致（122,826,069 B；下文登记 sha256）：
+SHA256 与上表规模核对一致（122,826,067 B；下文登记 sha256）：
 
 | 备份位置 | 内容 | 日期 |
 |---|---|---|
-| 离线备份盘 backup/feng-30m-v5.0/feng-5.0-release-20261216.tar.gz（本机为 F 盘） | 最小发布集（14 条目 = 12 文件 + 2 目录；122,826,069 B；sha256 `5ef959bf9b107be537581c3c19e30c751841455ef082e7634dabe44d7deb0c92`） | 2026-12-16 |
+| 离线备份盘 backup/feng-30m-v5.0/feng-5.0-release-20261216.tar.gz（本机为 F 盘） | 最小发布集（14 条目 = 12 文件 + 2 目录；122,826,067 B；sha256 `1c222d7b36e719b1c47edaa05f9459eefec035d0dc9d8a3702cf6a3953108564`；含最终 manifest） | 2026-12-16 |
 | 未做 | 全量（含实验中间产物） | — |
 
 > 备份文件名不含盘符；换机器/换盘时以本表登记为准。`Get-FileHash -Algorithm SHA256` 实测
@@ -203,5 +203,5 @@ python tools\verify_weights.py --strict
   完整结果表见 [`board-qat-5.0.md`](board-qat-5.0.md)。
   该次 `check_all` 带 `--skip-docs`，docs 检查由 `check_md.py` / `check_docs.py` 单独通过。
 - 最小发布集已离线备份于备份盘 backup/feng-30m-v5.0/（2026-12-16，
-  `feng-5.0-release-20261216.tar.gz`，122,826,069 B，sha256 见 §2 登记表）；
+  `feng-5.0-release-20261216.tar.gz`，122,826,067 B，sha256 见 §2 登记表）；
   全量 17 GB（含全部 v4 实验中间产物）尚未另做离线备份，仍只在本机工作区。
