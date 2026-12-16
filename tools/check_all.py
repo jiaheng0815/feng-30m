@@ -1,7 +1,7 @@
 """一键验收：把 AGENTS.md 第 7 节的检查链跑一遍（文档 → PC 构建 → 单测 → 套件 → 一致性）。
 
 用法：
-    python tools/check_all.py [--model-export board/model_export_v3_19b6]
+    python tools/check_all.py [--model-export board/model_export_5.0-embed]
 
 检查项：
   1. tools/check_md.py + tools/check_docs.py（文档数字必须对得上产物）
@@ -60,11 +60,11 @@ def run_expect(name, cmd, needles, env=None):
 
 
 # 多轮套件的默认下限（raw model，不含引擎记忆 tool）：
-#   4.0-embed（2026-10-25 实测，PC q2b8）：mt 7/10、mem 8/12、seq 9/10。
-#   v3.19-embed 时代是 8/10、12/12、10/10；4.0-embed 的「记忆 24/24」是板端
+#   5.0-embed（2026-12-16 实测，PC q2b8）：mt 8/10、mem 11/12、seq 9/10。
+#   上一版 4.0-embed 为 mt 7/10、mem 8/12、seq 9/10；「记忆 24/24」是板端
 #   记忆 tool 的确定性回答口径，不是这里的 raw-model 12 题。
 # **换发布权重时要显式改这里或传 --mt-min**，别静默沿用旧下限。
-MT_MIN = [7, 10, 8, 12, 9, 10]
+MT_MIN = [8, 10, 11, 12, 9, 10]
 
 
 def run_mt(name, cmd):
@@ -100,20 +100,18 @@ def run_mt(name, cmd):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model-export",
-        default=str(next((d for d in [ROOT / "board" / "model_export_4.0-embed",
-                                        ROOT / "board" / "model_export_v4",
-                                        ROOT / "board" / "model_export_v3_19b6"] if d.exists()),
-                          ROOT / "board" / "model_export_4.0-embed")))
+        default=str(ROOT / "board" / "model_export_5.0-embed"),
+        help="待验收的模型导出；默认只使用当前发布版 5.0-embed，不回退到历史导出")
     ap.add_argument("--skip-docs", action="store_true")
     ap.add_argument("--skip-build", action="store_true")
     ap.add_argument("--require-model", action="store_true",
                     help="模型导出缺失时判 FAIL（发布前验收用）")
     ap.add_argument("--mt-min", default="",
                     help="多轮套件下限，六个逗号分隔整数：mt_ok,mt_n,mem_ok,mem_n,seq_ok,seq_n"
-                         "（默认 = 4.0-embed 实测值）")
+                         "（默认 = 5.0-embed 实测值）")
     ap.add_argument("--check-export", default="",
-                    help="pc_check 用的导出目录（需含 ref_logits.bin）；缺省先用 --model-export，"
-                         "没有参考 logits 时回退到 board/model_export_v319base_q4")
+                    help="pc_check 用的导出目录（需含 ref_logits.bin）；缺省使用 --model-export，"
+                         "不会回退到其他模型的参考基准")
     args = ap.parse_args()
 
     if args.mt_min:
@@ -129,6 +127,8 @@ def main() -> int:
     if not args.skip_docs:
         results.append(("check_md", run("文档结构/路径", [py, "tools/check_md.py"])))
         results.append(("check_docs", run("文档数字与产物一致性", [py, "tools/check_docs.py"])))
+    if args.require_model:
+        results.append(("weights", run("发布权重 SHA256 清单", [py, "tools/verify_weights.py", "--strict"])))
     if not args.skip_build:
         # 优先系统自带的 Windows PowerShell（Store 的 pwsh 存根在某些环境里
         # 行为古怪）；脚本本身 PS5.1/PS7 都能跑。
@@ -148,21 +148,16 @@ def main() -> int:
             host_ok = (probe.returncode == 0)
         except Exception:
             host_ok = False
-        if not host_ok:
-            print("\n[跳过构建] 当前宿主无法通过 PowerShell 派生进程（沙箱环境），"
-                  "build_pc 跳过；PC 构建请在本机 PowerShell 里跑 "
-                  "pc\\build_pc_chat.ps1（有 vswhere 自动 MSVC，没有则 -MinGW）")
-            skipped.append("build_pc")
+        if not ps or not host_ok:
+            print("\n[失败] 当前宿主无法通过 PowerShell 派生进程，PC 两趟构建未执行；"
+                  "请安装 PowerShell 或显式使用 --skip-build 并在别处完成构建")
+            results.append(("build_pc", False))
         else:
             ok = run("PC 引擎两趟构建（核心 C23 + 驱动 C++23） + tool 单测", base_args)
             if not ok and "vswhere" in _last_output:
                 print("\n[重试] MSVC 路径不可用（缺 vswhere），自动改用 -MinGW")
                 ok = run("PC 引擎两趟构建（-MinGW 重试）", base_args + ["-MinGW"])
             results.append(("build_pc", ok))
-    results.append(("phone_single_source", run(
-        "单一源码守卫（phone/engine 不得出现引擎副本）",
-        [py, "phone/tools/check_single_source.py"])))
-
     exp = Path(args.model_export)
     if not (exp / "model.bin").exists():
         print(f"\n[跳过套件] 找不到 {exp}/model.bin（模型导出产物不入库，属正常）")
@@ -206,13 +201,7 @@ def main() -> int:
             else:
                 skipped.append("kv_suite32/arith21（二进制或 prompt_long.txt 缺失）")
         check = PC / "pc_check.exe"
-        # 板端发布导出（model_export_v3_19b6）为省体积不带 ref_logits.bin；
-        # pc_check 只验证引擎实现，不依赖具体权重，所以回退到带参考 logits 的导出目录。
         cexp = Path(args.check_export) if args.check_export else exp
-        if not (cexp / "ref_logits.bin").exists():
-            fallback = ROOT / "board" / "model_export_v319base_q4"
-            if (fallback / "ref_logits.bin").exists():
-                cexp = fallback
         if check.exists() and (cexp / "ref_logits.bin").exists():
             print(f"\n[pc_check] 使用导出目录：{cexp}")
             results.append(("pc_check", run_expect(

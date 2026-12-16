@@ -1,0 +1,11 @@
+{
+ "model": "v4\\mix_sft\\final",
+ "data": "data\\v4_val.oldteacher_20261017.jsonl",
+ "samples": 689,
+ "assistant_tokens": 62366,
+ "all_tokens": 86101,
+ "nll_assistant": 242346.43455834687,
+ "nll_all": 357734.8460197449,
+ "ppl_assistant": 48.709508983478884,
+ "ppl_all": 63.74100044288635
+}

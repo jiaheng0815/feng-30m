@@ -2,16 +2,15 @@
 """在 Gitee 上创建发行版（Release）并上传附件。
 
     set GITEE_TOKEN=xxxxxxxx            # PowerShell: $env:GITEE_TOKEN="xxxx"
-    python tools\\publish_gitee_release.py --tag v4.0 --notes-file notes.md
+python tools\\publish_gitee_release.py --tag v5.0 --notes-file dist\\notes-v5.0.md
 
-令牌放哪：
-  1. 环境变量 `GITEE_TOKEN`（推荐）
-  2. `scripts/local_paths.json` 的 `gitee_token` 键（该文件已 gitignore）
-  **不要把令牌写进本文件**——本文件是入库的。
+令牌只从环境变量读取：
+  1. `GITEE_TOKEN`（推荐）
+  2. `GITEE_ACCESS_TOKEN`
+  **不要把令牌写进本文件或 local_paths.json**——本文件是入库的。
 
 为什么单独写这个脚本（而不是塞进 tools/publish_all.py）：
-  `publish_all.py` 内嵌了魔搭令牌、已 gitignore；Gitee 的令牌不该跟着它一起隐身，
-  因为**创发行版**是有额度、有公开影响的操作，值得显式跑一次。
+  创发行版是有额度、有公开影响的操作，值得显式跑一次。
 
 Gitee 的两条硬限制（2026-10-17 实测）：
   - **单个附件 ≤ 100 MB**（免费账号），超了 API 直接拒
@@ -25,6 +24,7 @@ import argparse
 import json
 import mimetypes
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -43,68 +43,68 @@ SKIP_OVER = MAX_ATTACH
 
 
 def load_token() -> str:
-    """环境变量 → local_paths.json → **git 凭据管理器**。
-
-    最后那条是实测出来的：Gitee 的凭据管理器里存的那串密码本身就是
-    **32 位十六进制的私人令牌**（不是账号密码），可以直接当 access_token 用。
-    这样只要 `git push gitee` 能成功，发布脚本就能跑，不用另外再配一份令牌。
-    """
-    tok = os.environ.get("GITEE_TOKEN") or os.environ.get("GITEE_ACCESS_TOKEN")
-    if tok:
-        return tok.strip()
-    lp = ROOT / "scripts" / "local_paths.json"
-    if lp.exists():
-        try:
-            tok = json.loads(lp.read_text(encoding="utf-8")).get("gitee_token")
-            if tok:
-                return tok.strip()
-        except Exception:
-            pass
-    try:
-        import subprocess
-        r = subprocess.run(["git", "credential", "fill"], cwd=ROOT, text=True,
-                           capture_output=True, timeout=15,
-                           input="protocol=https\nhost=gitee.com\n\n")
-        for line in r.stdout.splitlines():
-            if line.startswith("password="):
-                pw = line.split("=", 1)[1].strip()
-                # 只接受形如 32 位十六进制的私人令牌，避免把账号密码当令牌用
-                if len(pw) == 32 and all(c in "0123456789abcdef" for c in pw.lower()):
-                    return pw
-    except Exception:
-        pass
+    """只从环境变量读取；缺失时由调用方明确失败。"""
+    for key in ("GITEE_TOKEN", "GITEE_ACCESS_TOKEN"):
+        tok = os.environ.get(key, "").strip()
+        if tok:
+            return tok
     return ""
 
 
-def post(url: str, data: bytes, headers: dict) -> tuple[int, dict | str]:
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+def redact_secrets(value: object, token: str = "") -> str:
+    """统一脱敏令牌原文、编码后的令牌以及 access_token 查询参数。"""
+    text = str(value)
+    if token:
+        for secret in (token, urllib.parse.quote(token, safe=""),
+                       urllib.parse.quote_plus(token)):
+            text = text.replace(secret, "<已脱敏>")
+    return re.sub(r"(?i)(access_token=)[^&\s\"'<>]+", r"\1<已脱敏>", text)
+
+
+def post(url: str, data: bytes, headers: dict, token: str = "") -> tuple[int, dict | str]:
     try:
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=180) as r:
             body = r.read().decode("utf-8", "replace")
             try:
                 return r.status, json.loads(body)
             except json.JSONDecodeError:
-                return r.status, body
+                return r.status, redact_secrets(body, token)
     except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", "replace")
         try:
-            return e.code, json.loads(body)
-        except json.JSONDecodeError:
-            return e.code, body
+            body = e.read().decode("utf-8", "replace")
+            try:
+                return e.code, json.loads(body)
+            except json.JSONDecodeError:
+                return e.code, redact_secrets(body, token)
+        except Exception as read_error:
+            return e.code, redact_secrets(f"{type(read_error).__name__}: {read_error}", token)
+    except Exception as e:
+        # urllib 的异常文本可能带完整请求 URL，绝不能把查询令牌抛进 traceback。
+        return 0, redact_secrets(f"{type(e).__name__}: {e}", token)
 
 
 def get(url: str, token: str) -> tuple[int, dict | list | str]:
     sep = "&" if "?" in url else "?"
-    req = urllib.request.Request(f"{url}{sep}access_token={urllib.parse.quote(token)}")
     try:
+        req = urllib.request.Request(f"{url}{sep}access_token={urllib.parse.quote(token)}")
         with urllib.request.urlopen(req, timeout=60) as r:
             body = r.read().decode("utf-8", "replace")
             try:
                 return r.status, json.loads(body)
             except json.JSONDecodeError:
-                return r.status, body
+                return r.status, redact_secrets(body, token)
     except urllib.error.HTTPError as e:
-        return e.code, e.read().decode("utf-8", "replace")
+        try:
+            body = e.read().decode("utf-8", "replace")
+            try:
+                return e.code, json.loads(body)
+            except json.JSONDecodeError:
+                return e.code, redact_secrets(body, token)
+        except Exception as read_error:
+            return e.code, redact_secrets(f"{type(read_error).__name__}: {read_error}", token)
+    except Exception as e:
+        return 0, redact_secrets(f"{type(e).__name__}: {e}", token)
 
 
 def form_body(fields: dict[str, str]) -> tuple[str, bytes]:
@@ -128,7 +128,7 @@ def file_body(field: str, path: Path) -> tuple[str, bytes]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--tag", default="v4.0")
+    ap.add_argument("--tag", default="v5.0")
     ap.add_argument("--name", default="")
     ap.add_argument("--notes-file", default="")
     ap.add_argument("--dist", default="dist")
@@ -138,8 +138,7 @@ def main() -> int:
 
     token = load_token()
     if not token:
-        print("✗ 没有 Gitee 令牌。设置环境变量 GITEE_TOKEN，或写进 "
-              "scripts/local_paths.json 的 gitee_token。")
+        print("✗ 没有 Gitee 令牌。请设置环境变量 GITEE_TOKEN 或 GITEE_ACCESS_TOKEN。")
         print("  生成：Gitee → 头像 → 设置 → 安全设置 → 私人令牌 → 生成（勾 projects）")
         return 2
 
@@ -151,19 +150,20 @@ def main() -> int:
               "target_commitish": a.target, "prerelease": "false"}
     ctype, data = form_body({**fields, "access_token": token})
     code, resp = post(f"{API}/repos/{OWNER_REPO}/releases", data,
-                      {"Content-Type": ctype})
+                      {"Content-Type": ctype}, token)
     if code in (200, 201):
         rid = resp["id"] if isinstance(resp, dict) else None
-        print(f"✓ 发行版已创建：{resp.get('html_url') if isinstance(resp, dict) else ''}")
+        url = resp.get("html_url", "") if isinstance(resp, dict) else ""
+        print(f"✓ 发行版已创建：{redact_secrets(url, token)}")
     else:
-        print(f"建发行版返回 {code}：{str(resp)[:200]}")
+        print(f"建发行版返回 {code}：{redact_secrets(resp, token)[:200]}")
         code2, lst = get(f"{API}/repos/{OWNER_REPO}/releases", token)
         rid = None
         if code2 == 200 and isinstance(lst, list):
             for rel in lst:
                 if rel.get("tag_name") == a.tag:
                     rid = rel["id"]
-                    print(f"  已存在同名发行版：{rel.get('html_url')}")
+                    print(f"  已存在同名发行版：{redact_secrets(rel.get('html_url', ''), token)}")
                     break
         if rid is None:
             return 1
@@ -186,16 +186,16 @@ def main() -> int:
         ctype, data = file_body("file", f)
         url = (f"{API}/repos/{OWNER_REPO}/releases/{rid}/attach_files"
                f"?access_token={urllib.parse.quote(token)}")
-        code, resp = post(url, data, {"Content-Type": ctype})
+        code, resp = post(url, data, {"Content-Type": ctype}, token)
         if code in (200, 201):
             print(f"  ✓ {f.name}（{size/1048576:.2f} MB）")
         else:
-            print(f"  ✗ {f.name}：{code} {str(resp)[:160]}")
+            print(f"  ✗ {f.name}：{code} {redact_secrets(resp, token)[:160]}")
             failed.append(f.name)
 
     code, rel = get(f"{API}/repos/{OWNER_REPO}/releases/tags/{a.tag}", token)
     if code == 200 and isinstance(rel, dict):
-        print(f"\n完成：{rel.get('html_url')}")
+        print(f"\n完成：{redact_secrets(rel.get('html_url', ''), token)}")
     # 附件失败必须非零退出：否则自动化会把“release 缺附件”当成发布成功（A47）。
     if failed:
         print(f"\n✗ {len(failed)} 个附件上传失败：{', '.join(failed)}")

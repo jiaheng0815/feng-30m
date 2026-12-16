@@ -1,0 +1,10 @@
+[00:58:33] 样本：补丁 160 + 其余 200 = 360 条
+[00:58:33] 可用样本 360，平均长度 36
+Loading weights:   0%|          | 0/123 [00:00<?, ?it/s]Loading weights: 100%|██████████| 123/123 [00:00<00:00, 2157.20it/s]
+[train-last] 只训练最后 2 层 + norm/lm_head：4.02M / 29.43M 参数
+[00:58:46] step 25/75 loss 0.9947 lr 4.91e-06 gnorm 0.96 1,097 tok/s 0.2min peak 0.71GiB
+[00:58:46] step 50/75 loss 0.5033 lr 2.43e-06 gnorm 0.65 2,108 tok/s 0.2min peak 0.71GiB
+[00:58:47] step 75/75 loss 0.7857 lr 5.00e-07 gnorm 0.88 3,015 tok/s 0.2min peak 0.71GiB
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  9.16it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  9.16it/s]
+[00:58:47] saved -> v4\patch_qwen4（loss 0.7857）
+exit=0 at 2026/12/16 ����  0:58:48.71 

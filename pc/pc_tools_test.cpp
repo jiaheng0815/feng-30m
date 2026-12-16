@@ -102,6 +102,10 @@ int main(void)
                strcmp(buf, "1 天后是 2026年10月05日（周一）。") == 0, buf);
     check_true("昨天是几号", feng_time_answer("昨天是几号", buf, sizeof(buf)) == 1 &&
                strcmp(buf, "1 天前是 2026年10月03日（周六）。") == 0, buf);
+    g_epoch = LLONG_MAX;
+    check_true("极端日期不溢出", feng_time_answer("3天后是几号", buf, sizeof(buf)) == 1 &&
+               strstr(buf, "9999年12月31日") != NULL, buf);
+    g_epoch = 1791095400LL;
     check_true("非时间问句不拦", feng_time_answer("讲个笑话", buf, sizeof(buf)) == 0, "");
     /* tool 误触发回归：普通句子/个人事实不能被时间 tool 截走 */
     check_true("明天会下雨不拦", feng_time_answer("明天会下雨吗", buf, sizeof(buf)) == 0, "");

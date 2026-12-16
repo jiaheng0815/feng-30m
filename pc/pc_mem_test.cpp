@@ -149,6 +149,47 @@ int main(void)
     answer_is("我最喜欢什么颜色？", "你最喜欢蓝色。");
     answer_is("我养了什么？", "你养了乌龟。");
 
+    feng_mem_clear();
+    if (!feng_mem_import("name\t小雷\r")) { fails++; puts("[FAIL] 无换行的 CRLF 导入失败"); }
+    answer_is("我叫什么名字？", "你叫小雷。");
+    if (feng_mem_import("name\t小雷\nbogus\tx\n")) { fails++; puts("[FAIL] 未知记录应拒绝"); }
+    answer_is("我叫什么名字？", "你叫小雷。");
+    if (feng_mem_import("name\t\xE4")) { fails++; puts("[FAIL] 截断 UTF-8 应拒绝"); }
+    answer_is("我叫什么名字？", "你叫小雷。");
+    char too_long[300];
+    memset(too_long, 'x', sizeof(too_long));
+    memcpy(too_long, "name\t", 5);
+    too_long[sizeof(too_long) - 1] = 0;
+    if (feng_mem_import(too_long)) { fails++; puts("[FAIL] 超长记录应拒绝"); }
+    answer_is("我叫什么名字？", "你叫小雷。");
+
+    /* A-01 回归：键+值合计 >= KEY_CAP 但各自合法的长槽位（电话号码、长日期）
+     * 不得被误拒；all-or-nothing 下也不得连带拒掉同一次导入里的其他合法行。
+     * 旧校验用 strlen(t1+1) 量「键+tab+值」整段，24 字节的合法行被判非法。 */
+    feng_mem_clear();
+    learn_is("我的电话号码是13812345678", 1);
+    const int elen_long = feng_mem_export(store, sizeof(store));
+    if (elen_long <= 0) { fails++; puts("[FAIL] 长槽位导出失败"); }
+    feng_mem_clear();
+    if (!feng_mem_import(store)) { fails++; puts("[FAIL] 长槽位导入失败（A-01）"); }
+    answer_is("我的电话号码是什么？", "你的电话号码是13812345678。");
+
+    feng_mem_clear();
+    if (!feng_mem_import("name\t小明\nslot\t生日\t1995年12月31日\n")) {
+        fails++; puts("[FAIL] name+长生日槽混合导入失败（A-01 放大）");
+    }
+    answer_is("我叫什么名字？", "你叫小明。");
+    answer_is("我的生日是什么？", "你的生日是1995年12月31日。");
+
+    /* A-02 回归：值里的控制字符在导出时清洗成空格，export→import 不断链。
+     * （串口粘贴含控制字节的文本即可触发；旧导出只清洗 \t\n\r。） */
+    feng_mem_clear();
+    learn_is("我叫A\x01B", 1);
+    const int elen_ctl = feng_mem_export(store, sizeof(store));
+    if (elen_ctl <= 0) { fails++; puts("[FAIL] 控制字符导出失败"); }
+    feng_mem_clear();
+    if (!feng_mem_import(store)) { fails++; puts("[FAIL] 控制字符导入失败（A-02）"); }
+
     printf("\n%s（%d 个失败）\n", fails ? "有失败" : "全部通过", fails);
     return fails ? 1 : 0;
 }

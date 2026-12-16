@@ -75,12 +75,14 @@ void *device_tensor(const void *host, size_t bytes)
         cudaFree(dev);
         return nullptr;
     }
-    if (g_n < kMaxTensors) {
-        g_tab[g_n].host = host;
-        g_tab[g_n].dev = dev;
-        g_tab[g_n].bytes = bytes;
-        ++g_n;
+    if (g_n >= kMaxTensors) {
+        cudaFree(dev);
+        return nullptr;
     }
+    g_tab[g_n].host = host;
+    g_tab[g_n].dev = dev;
+    g_tab[g_n].bytes = bytes;
+    ++g_n;
     g_uploaded += bytes;
     return dev;
 }
@@ -297,14 +299,10 @@ extern "C" void feng_cuda_info(char *buf, int buf_sz)
                   (double)g_uploaded / (1024.0 * 1024.0));
 }
 
-extern "C" void feng_cuda_shutdown(void)
-{
-    for (int i = 0; i < g_n; ++i) cudaFree(g_tab[i].dev);
-    g_n = 0;
-    g_uploaded = 0;
-    if (g_dx) { cudaFree(g_dx); g_dx = nullptr; g_dx_cap = 0; }
-    if (g_dy) { cudaFree(g_dy); g_dy = nullptr; g_dy_cap = 0; }
-}
+/* feng_cuda_shutdown 的定义在下方匿名命名空间内（B-01 修复：这里原本还有一份
+ * 全局作用域的旧定义，与新版同名同链接 → 同一 obj 内 LNK2005，5 个链接步骤全炸。
+ * 新版是旧版的超集：还清 fwd state 的 graph/stream/全部缓冲。extern "C" 在匿名
+ * 命名空间内仍是 C 链接，feng_cuda.h 的声明照常命中。） */
 
 /* ============================================================================
  * 完整 GPU forward（优化目标：单 token 一次提交，避免每 GEMV 的 PCIe 往返）
@@ -563,14 +561,36 @@ struct FwdState {
     FwdParams *d_params;                    /* token/pos 打包成 device 标量，便于整图捕获 */
     float *host_logits;                     /* 图内 D2H 的目标（=调用方的 ws->logits） */
     cudaStream_t stream;                    /* 非默认流（capture 不能用默认流） */
-    cudaGraphExec_t graph_exec;
-    int graph_ready;
+    cudaGraphExec_t graph_exec[2];           /* 0 = prefill，1 = decode */
+    unsigned graph_ready;
 };
 
 constexpr int kMaxFwdStates = 4;
 FwdState g_fwd[kMaxFwdStates];
 int g_fwd_n = 0;
 bool g_fwd_failed = false;      /* 一次性失败：调用方回退 CPU 路径 */
+
+extern "C" void feng_cuda_shutdown(void)
+{
+    for (int i = 0; i < g_fwd_n; ++i) {
+        FwdState *s = &g_fwd[i];
+        for (int g = 0; g < 2; ++g) {
+            if (s->graph_ready & (1u << g)) cudaGraphExecDestroy(s->graph_exec[g]);
+        }
+        if (s->stream) cudaStreamDestroy(s->stream);
+        cudaFree(s->x); cudaFree(s->xn); cudaFree(s->q); cudaFree(s->k); cudaFree(s->v);
+        cudaFree(s->attn); cudaFree(s->proj); cudaFree(s->gate); cudaFree(s->up);
+        cudaFree(s->ffn_buf); cudaFree(s->logits); cudaFree(s->scores); cudaFree(s->inv);
+        cudaFree(s->rope_cos); cudaFree(s->rope_sin); cudaFree(s->k_cache); cudaFree(s->v_cache);
+        cudaFree(s->k_scale); cudaFree(s->v_scale); cudaFree(s->d_params);
+    }
+    g_fwd_n = 0;
+    for (int i = 0; i < g_n; ++i) cudaFree(g_tab[i].dev);
+    g_n = 0;
+    g_uploaded = 0;
+    if (g_dx) { cudaFree(g_dx); g_dx = nullptr; g_dx_cap = 0; }
+    if (g_dy) { cudaFree(g_dy); g_dy = nullptr; g_dy_cap = 0; }
+}
 
 bool fwd_alloc_f(float **p, size_t n)
 {
@@ -583,7 +603,12 @@ FwdState *fwd_state(feng_model_t *m, feng_kv_t *kv)
         if (g_fwd[i].kv_key == kv) return &g_fwd[i];
     }
     if (g_fwd_n >= kMaxFwdStates) return nullptr;
-    FwdState *s = &g_fwd[g_fwd_n];
+    FwdState *s = &g_fwd[g_fwd_n++];
+    /* 失败回滚（B-07）：kv_key=NULL 让查找循环匹配不到它，--g_fwd_n 让下次调用
+     * 重新初始化本槽。不回滚的话半初始化槽会被当有效状态返回，显存紧张时
+     * 首次失败 → 之后每次 forward 都拿到僵尸槽 → 进程永久退回 CPU 且无恢复机会。
+     * （部分分配的缓冲在下次 memset 时泄漏，与旧实现同口径；失败路径罕见。） */
+    auto rollback = [&]() { s->kv_key = NULL; --g_fwd_n; };
     std::memset(s, 0, sizeof(*s));
     s->kv_key = kv;
     s->ctx = kv->ctx;
@@ -611,11 +636,11 @@ FwdState *fwd_state(feng_model_t *m, feng_kv_t *kv)
          fwd_alloc_f(&s->rope_sin, (size_t)ctx * half);
     ok = ok && cudaStreamCreate(&s->stream) == cudaSuccess &&
          cudaMalloc(reinterpret_cast<void **>(&s->d_params), sizeof(FwdParams)) == cudaSuccess;
-    if (!ok) return nullptr;
+    if (!ok) { rollback(); return nullptr; }
     /* 预上传全部张量：之后 device_tensor 只命中缓存，forward 路径不再分配/拷贝权重 */
     for (uint32_t i = 0; i < m->hdr.n_tensors; ++i) {
         const feng_tensor_t *t = &m->dir[i];
-        if (!device_tensor(m->blob + t->offset, (size_t)t->nbytes)) return nullptr;
+        if (!device_tensor(m->blob + t->offset, (size_t)t->nbytes)) { rollback(); return nullptr; }
     }
     /* RoPE 表：host libm 与 CPU 引擎同源（同一工具链 CRT），逐位一致 */
     {
@@ -635,10 +660,9 @@ FwdState *fwd_state(feng_model_t *m, feng_kv_t *kv)
                        cudaMemcpyHostToDevice) != cudaSuccess ||
             cudaMemcpy(s->rope_sin, hs.data(), hs.size() * sizeof(float),
                        cudaMemcpyHostToDevice) != cudaSuccess) {
-            return nullptr;
+            rollback(); return nullptr;
         }
     }
-    ++g_fwd_n;
     return s;
 }
 
@@ -719,15 +743,23 @@ extern "C" float *feng_cuda_forward(feng_model_t *m, feng_kv_t *kv, feng_workspa
     const int ctx = s->ctx;
 
     /* 输入上传（图外，不等待）：token/pos 打包 8 字节；同流顺序保证图在其后执行。
-     * D2H 目标（调用方 logits 缓冲）在图捕获时固定。 */
-    (void)want_logits;      /* 图内总是回拷 logits（64KB / ~20µs，简化图结构） */
-    s->host_logits = ws->logits;
+     * decode 图的 D2H 目标在捕获时固定，workspace 改变时必须重建两张图。 */
+    if (s->host_logits != ws->logits) {
+        for (int g = 0; g < 2; ++g) {
+            if (s->graph_ready & (1u << g)) {
+                cudaGraphExecDestroy(s->graph_exec[g]);
+                s->graph_ready &= ~(1u << g);
+            }
+        }
+        s->host_logits = ws->logits;
+    }
+    const int graph_index = want_logits ? 1 : 0;
     const FwdParams hp{token, pos};
     if (cudaMemcpyAsync(s->d_params, &hp, sizeof(hp), cudaMemcpyHostToDevice, stream) != cudaSuccess) {
         g_fwd_failed = true;
         return nullptr;
     }
-    if (!s->graph_ready) {
+    if ((s->graph_ready & (1u << graph_index)) == 0) {
         if (cudaStreamBeginCapture(stream, cudaStreamCaptureModeRelaxed) != cudaSuccess) {
             std::printf("[cuda fwd] BeginCapture failed: %s\n", cudaGetErrorString(cudaGetLastError()));
             std::fflush(stdout);
@@ -779,19 +811,20 @@ extern "C" float *feng_cuda_forward(feng_model_t *m, feng_kv_t *kv, feng_workspa
         fwd_gemv_device(L->down, tensor_bytes(FENG_LAYER_DTYPE(L), h, f), FENG_LAYER_DTYPE(L), s->ffn_buf, s->proj, h, f, stream);
         fwd_add_kernel<<<(h + 255) / 256, 256, 0, stream>>>(s->x, s->proj, h);
     }
-    /* 输出投影：图内总是执行（GPU 上仅 ~16µs；want_logits=0 只是不回拷） */
-    fwd_rmsnorm_kernel<<<1, 1024, 0, stream>>>(
-        s->x, reinterpret_cast<const unsigned short *>(
-            device_tensor(m->out_norm, (size_t)h * 2)),
-        s->xn, h, eps);
-    fwd_gemv_device(m->tok_embd, tensor_bytes(m->tok_embd_dtype, s->vocab, h),
-                    m->tok_embd_dtype, s->xn, s->logits, s->vocab, h, stream);
+    if (want_logits) {
+        fwd_rmsnorm_kernel<<<1, 1024, 0, stream>>>(
+            s->x, reinterpret_cast<const unsigned short *>(
+                device_tensor(m->out_norm, (size_t)h * 2)),
+            s->xn, h, eps);
+        fwd_gemv_device(m->tok_embd, tensor_bytes(m->tok_embd_dtype, s->vocab, h),
+                        m->tok_embd_dtype, s->xn, s->logits, s->vocab, h, stream);
         /* 图内回拷 logits：把 D2H 也收进图，每 token 只剩 1 次同步 */
         (void)cudaMemcpyAsync(s->host_logits, s->logits, (size_t)s->vocab * sizeof(float),
                               cudaMemcpyDeviceToHost, stream);
+    }
         cudaGraph_t graph = nullptr;
         if (cudaStreamEndCapture(stream, &graph) != cudaSuccess ||
-            cudaGraphInstantiate(&s->graph_exec, graph, 0) != cudaSuccess) {
+            cudaGraphInstantiate(&s->graph_exec[graph_index], graph, 0) != cudaSuccess) {
             std::printf("[cuda fwd] EndCapture/Instantiate failed: %s\n",
                         cudaGetErrorString(cudaGetLastError()));
             std::fflush(stdout);
@@ -800,7 +833,7 @@ extern "C" float *feng_cuda_forward(feng_model_t *m, feng_kv_t *kv, feng_workspa
             return nullptr;
         }
         cudaGraphDestroy(graph);
-        s->graph_ready = 1;
+        s->graph_ready |= 1u << graph_index;
     }
     /* FENG_CUDA_PROF=1 时打印每 32 个 token 的图执行耗时（调试用） */
     static int s_prof = -1;
@@ -815,7 +848,7 @@ extern "C" float *feng_cuda_forward(feng_model_t *m, feng_kv_t *kv, feng_workspa
         }
     }
     if (s_prof) cudaEventRecord(s_ev0, stream);
-    if (cudaGraphLaunch(s->graph_exec, stream) != cudaSuccess) {
+    if (cudaGraphLaunch(s->graph_exec[graph_index], stream) != cudaSuccess) {
         g_fwd_failed = true;
         return nullptr;
     }

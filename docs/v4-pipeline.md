@@ -1,4 +1,10 @@
-# feng-30m 4.0 训练链路
+# feng-30m 4.0 训练链路（v4.0 链路档案 + v5.0 链接）
+
+> **本文是 v4.0 训练链路档案**（2026-10-17/18，历史；训练数字与失败记录全部保留，不删）。
+> **当前发布是 v5.0（2026-12-16）**：PC `v5/5.0`（= `v4/mlp_a1.5`）+ ESP32 `5.0-embed`
+> （`board/model_export_5.0-embed/`，源 `v4/hybrid_B_embv5m12`）+ v5.0 引擎。
+> v5.0 的短链路见下方「v5.0 链路（当前发布）」；完整数字、证据与发布包见
+> `docs/CHANGELOG.md` 顶部 v5.0 节与 `logs/v5_release_facts.md`。
 
 数据（`scripts/v4_teacher_gen.py` 的产出）跑完之后，按本文从头走到尾。
 起点是 **`v4/base/`**（v3.19 pc4 的 HF 权重，含自带 tokenizer）。
@@ -6,6 +12,46 @@
 > ⚠️ **每一步都要看数，不要盲跑。** 下面标了每步该出现什么数字；
 > 对不上就停下来查，别往下走——4.0 的全部价值就在这份新数据上，
 > 训练配置错了会把它浪费掉。
+
+---
+
+## v5.0 链路（当前发布，2026-12-16）
+
+> 这一节只是 v4.0 档案的现状索引；**第 0–6 节仍按 v4.0 写，作为历史链路保留**。
+> v5.0 不从头重训：`data/mix_oldnew_sft.jsonl`（旧教师 34,143 + Qwen4 31,245 的 50/50 混合）
+> 只占 soup 的 0.25 分量，路线是「soup → 检索回放 → MLP 差量 → embedding 混合上板」。
+
+1. **PC 发布权重 `v5/5.0` = `v4/mlp_a1.5`**：旧 PC 4.0（`v4/patch_name_e5_lr5e-6`）与 mix 候选
+   0.75/0.25 做 soup → `v4/soup_old75_mix25`（A）；A 上做标准检索回放 2 epoch →
+   `v4/soup_old75_mix25_retr`（B）；只沿 MLP 做差量缩放 `A + 1.5×(B−A)` → `v4/mlp_a1.5`。
+   实测：PC 七项合计 **296**（旧 291）、长文 **106/128**、heldout200 **94/200**、
+   旧 val PPL **50.766**（旧 51.199）；细节见 `docs/CHANGELOG.md` 的 v5.0 节与
+   `eval/mlp_a1.5_*.json`、`eval/longctx32_mlp_a1.5.json`。
+
+   ```powershell
+   Copy-Item -Recurse v4\mlp_a1.5 v5\5.0
+   ```
+
+2. **板端发布权重 `5.0-embed`**：取 B 底座的 attention/FFN
+   （`v4/4.0-20261018B/ctx32768/final`）为 base，tied embedding/lm_head 按
+   `0.88×v4/base_v319b6_deq + 0.12×v4/mlp_a1.5` 混合 → `v4/hybrid_B_embv5m12`，
+   再按 2048 ctx / keep 200 导出到 `board/model_export_5.0-embed/`：
+
+   ```powershell
+   python scripts\blend_embedding.py --base v4/4.0-20261018B/ctx32768/final `
+       --s1 v4/base_v319b6_deq --s2 v4/mlp_a1.5 --w 0.12 --out v4/hybrid_B_embv5m12
+   python board\tools\export_model.py --model v4/hybrid_B_embv5m12 `
+       --out board\model_export_5.0-embed --ctx 2048 --keep 200
+   ```
+
+   板端实机数字（Q4 矩阵 / PPL / 长文 / heldout / tool / 速度 / 固件体积）见
+   `docs/CHANGELOG.md` 顶部 v5.0 节；`5.0-embed` 长文 107/128 比 4.0-embed 的 108 少 1 题，
+   换来的收益是 PPL-old 102.99→95.43 与 Q4 27/27+4/4，PR 文案如实写这个 trade-off。
+
+3. **验收与发布**：`python tools\check_all.py --require-model`（默认模型
+   `board/model_export_5.0-embed`）→ `python tools\make_release.py --tag v5.0 --hf v5/5.0 `
+   `--esp board/model_export_5.0-embed --dist dist`；四个发布包与证据清单见
+   `docs/CHANGELOG.md` 顶部 v5.0 节、`logs/v5_release_facts.md`。
 
 ---
 
@@ -191,7 +237,7 @@ python scripts\v3_7_kv_qat.py --init v4\patch_name_e5_lr5e-6 `
 - **不导出、不发布**；证据 `eval/longctx32_qat32k.json`
 - 下一步不要直接加 epoch：先把 32k 唯一窗口扩到 256–512，或先做 prefill 优化
 
-> 手机端 prefill 是 O(n²)：4k 实测 **107 s → 58 s**（q2 注意力四核并行后），
+> 历史记录（手机端已移除）——prefill 是 O(n²)：4k 实测 **107 s → 58 s**（q2 注意力四核并行后），
 > 8k 210 s，32k 外推约 **1 h**。**QAT 不会改善 prefill**；32k 目前只能当容量，
 > 不能当可交互的长文上下文。再往上需要批量/分块 GEMM。
 
@@ -199,7 +245,8 @@ python scripts\v3_7_kv_qat.py --init v4\patch_name_e5_lr5e-6 `
 
 ## 4. 板端权重（Q4 + q2 KV 双 QAT）
 
-> ⚠️ **v4.0 的 QAT 没有过关卡 A，板端权重仍用 v3.19-embed。**
+> ⚠️ **（历史）v4.0 的 QAT 没有过关卡 A，当时板端权重仍是 v3.19-embed，后来由 4.0-embed 取代；
+> 当前 v5.0 发布走的是 5.0-embed（`board/model_export_5.0-embed/`），不是这一节的 QAT 路线。**
 > 这一节保留完整流程供下一次尝试；实际发布**不要**把 `v4/qat_*` 的导出当板端权重。
 > 三版结果：24/27、23/27、`qat_20261017D` 27/27（D 版未做板端 tool/记忆/实机验收）。
 > 详见 `CHANGELOG.md` §4f。
@@ -223,12 +270,12 @@ python scripts\v3_7_kv_qat.py --init v4\patch_name_e5_lr5e-6 --data data\v4_sft.
 ```powershell
 # 导出 QAT 权重（v4.0 的几版都只用于验收，**没有发布**）
 python board\tools\export_model.py --model v4\qat_20261017D --out board\model_export_v4_qat_rejected
-# 发布用的板端权重（v3.19-embed）已经在这里，不要覆盖：
-#   board\model_export_v3_19b6\
+# 当时的发布板端权重是 v3.19-embed（board\model_export_v3_19b6\，2026-10-18 起由 4.0-embed 取代）；
+# 当前 v5.0 发布权重是 board\model_export_5.0-embed\。两处都不要覆盖。
 ```
 
 > `board/model_export_v4*` 是失败样本，已 gitignore；**不要**把它们打进 Release，
-> 也不要用它们覆盖 `model_export_v3_19b6/`。
+> 也不要用它们覆盖 `model_export_v3_19b6/` 或当前发布的 `model_export_5.0-embed/`。
 
 ### 关卡 A：PC 一致性（先过这个再上板）
 
@@ -239,7 +286,8 @@ cd board
 
 **验收线（2026-10-17 重定）**：**≥25/27 且长文召回 4/4，且不得出现类别性退化**。
 （这是"能否上板"的线；v4.0 三版分别为 24/27、23/27、27/27，前两版被这道线拦下，
-D 版虽过线但没做关卡 C/D，所以最终仍未替换板端权重。）
+D 版虽过线但没做关卡 C/D，所以最终仍未替换板端权重；v4.0 最终发布的 4.0-embed 走的是
+4.0B + v3.19-embed 的 embedding 路线，不是这三版 QAT。）
 
 > 原文档写的是「必须 27/27」。那 27/27 是 **v3.19 在定向数据上刷出来的**，其中
 > 「推荐-书→小王子」「推荐-电影→千与千寻」本质是背下来的答案。拿它当新模型的硬门槛，
@@ -313,8 +361,9 @@ python scripts\esp32_memory.py --port COM20 --n 12  # 期望 12/12
 python scripts\esp32_multi.py --port COM20
 ```
 
-**速度对照**：v3.19-embed 是 2.33 tok/s（固件统计口径，短回复最佳值）。C23 引擎没动数值路径，
-新权重同架构，**速度应该一样**；掉超过 5% 说明 QAT 把权重分布改坏了。
+**速度对照**：2026-12-14 用当时的发布 4.0-embed 在现行固件（decode-only 统计）复测为 **2.05–2.08 tok/s**
+（ctx 19–44，硬复位）。C23 引擎没动数值路径，新权重同架构，**速度应该一样**；掉超过 5% 说明 QAT 把权重分布改坏了。
+旧文中的 2.33 tok/s 来自 2026-10-25 前的 pos/total 旧口径（含 prefill），不可与现行统计直接比较。
 
 ---
 
@@ -332,8 +381,11 @@ python scripts\esp32_multi.py --port COM20
 
 ## 与 v3 的口径差异（写发版文案时注意）
 
-- **PC 与板端两套权重**：PC 用 `v4/patch_name_e5_lr5e-6/`（HF 直接放在阶段目录）；
-  板端发布权重仍是 `board/model_export_v3_19b6/`（v3.19-embed），4.0 的 QAT 全部未采用。
+- **PC 与板端两套权重**：v4.0 时代 PC 用 `v4/patch_name_e5_lr5e-6/`（HF 直接放在阶段目录）；
+  v4.0 的板端发布是 `board/model_export_4.0-embed/`（4.0-embed = 4.0B + v3.19-embed 的 tied embedding），
+  4.0 的 QAT 全部未采用（更早的 `board/model_export_v3_19b6/` 是 v3.19-embed）。
+  **当前 v5.0**：PC 发布权重 `v5/5.0`（= `v4/mlp_a1.5`），板端 `board/model_export_5.0-embed/`
+  （源 `v4/hybrid_B_embv5m12`）；见文首「v5.0 链路」。
 - **`final` 路径规则**：`v4_sft.py` 与 `v3_retrieval_sft.py` 的 HF 权重在 `<阶段>/final` 目录里；
   `v3_6_sft_patch.py`、`v3_7_kv_qat.py` 的产物直接写在 `--out`（没有 `final` 子目录）。
   训练脚本的 `--out` 是阶段目录，但所有**输入**（评测、下一阶段的 `--init`）必须指向真正含

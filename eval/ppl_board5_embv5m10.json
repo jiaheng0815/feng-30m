@@ -1,0 +1,11 @@
+{
+ "model": "v4\\hybrid_B_embv5m10",
+ "data": "data\\v4_val.oldteacher_20261017.jsonl",
+ "samples": 689,
+ "assistant_tokens": 62366,
+ "all_tokens": 86101,
+ "nll_assistant": 285049.63466755487,
+ "nll_all": 410627.64318466187,
+ "ppl_assistant": 96.60142640050475,
+ "ppl_all": 117.81776559832667
+}

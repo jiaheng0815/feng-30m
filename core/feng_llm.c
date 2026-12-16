@@ -1,13 +1,6 @@
 /* Transformer forward pass for the feng-30m (Qwen3 architecture, MHA, tied head). */
 #include "feng.h"
 
-#ifdef FENG_PHONE
-#include "feng_phone.h"   /* FENG_PHONE_MAX_CTX / 线程池 / NEON 开关 */
-#if FENG_PHONE_NEON
-#include "feng_neon.h"    /* q2 注意力的 NEON 内核（K 打分 / V 累加） */
-#endif
-#endif
-
 #if defined(FENG_USE_CUDA)
 #include "feng_cuda.h"
 #endif
@@ -15,6 +8,10 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+
+#if defined(FENG_USE_OMP) && !defined(ESP_PLATFORM)
+#include <omp.h>
+#endif
 
 #if FENG_ATTN_PROF && defined(ESP_PLATFORM)
 #include "esp_cpu.h"
@@ -25,8 +22,7 @@ unsigned long long g_prof_cycles[3];    /* K / softmax / V，单位 CPU 周期 *
 /* 与 feng_quant.c::f16_to_f32 完全同算法的本地内联版：注意力内层每个 block
  * 都要转一次 scale，走外部函数（~25 条指令/次、还有调用开销）在长上下文里
  * 被放大成主要开销；内联后只剩位运算。数值逐位一致。 */
-/* 手机端 NEON 分支不走这个内联（kernel 内部自己转 scale），标量后端才用；
- * 加 unused 属性避免 aarch64 -Wall 报未使用。 */
+/* 加 unused 属性避免未启用 KV_Q2 时 -Wall 报未使用。 */
 #if defined(__GNUC__)
 __attribute__((unused))
 #endif
@@ -82,15 +78,16 @@ static void f16_to_f32_vec(const uint16_t *src, float *dst, int n)
  * 板端 2048 ctx = 2×16KB，PC 32k = 2×128KB，都在 .bss 里可接受。
  * 设 1 可退回单核（A/B 与调试）。 */
 #ifndef FENG_ATTN_PARTS
-#ifdef FENG_PHONE
-#define FENG_ATTN_PARTS 4            /* 手机 4~8 核：按 head 切给线程池 */
-#else
-#define FENG_ATTN_PARTS 2            /* 板端 S3 双核 */
+#define FENG_ATTN_PARTS 2            /* 板端 S3 双核 / PC OpenMP */
 #endif
+#if FENG_ATTN_PARTS < 1 || FENG_ATTN_PARTS > 2
+#error "FENG_ATTN_PARTS: 1..2"
 #endif
-#if FENG_ATTN_PARTS < 1 || FENG_ATTN_PARTS > 8 || \
-    (FENG_ATTN_PARTS > 2 && !defined(FENG_PHONE))
-#error "FENG_ATTN_PARTS: 板端 1..2，手机 1..8"
+
+/* PC OpenMP 的注意力并行门槛：板端实测 256 ctx 已有收益，短上下文仍走串行，
+ * 避免每次 forward 的线程启动开销盖过注意力本身。可用编译宏覆盖做 A/B。 */
+#ifndef FENG_ATTN_OMP_MIN_TOKENS
+#define FENG_ATTN_OMP_MIN_TOKENS 256
 #endif
 
 /* scratch buffers live in .bss, not on the task stack (the S3's main stack is small).
@@ -114,14 +111,6 @@ static void q2_lut_init(void)
     g_q2_lut_ready = 1;
 }
 #endif
-/* RoPE inverse frequencies, computed once per (head_dim, theta).
- * 旧实现只用一个 bool：同进程换模型（不同 head_dim/theta）会沿用旧频率，
- * 新 head_dim 多出来的项也永远是 0。缓存必须带参数键。 */
-static float g_rope_inv[128];
-static int g_rope_ready;
-static int g_rope_key_dim;
-static float g_rope_key_theta;
-
 static void rmsnorm(float *out, const float *x, const void *w_fp16, int n, float eps)
 {
     float ss = 0.f;
@@ -146,23 +135,34 @@ static void rmsnorm(float *out, const float *x, const void *w_fp16, int n, float
     }
 }
 
-static void rope(float *vec, int n_heads, int head_dim, int pos, float theta)
+/* 逆频率按 (head_dim, theta) 缓存在 workspace 中；cos/sin 每个 token 只算一次。 */
+static void rope_prepare(feng_workspace_t *ws, int head_dim, int pos, float theta)
 {
     const int half = head_dim / 2;
-    if (!g_rope_ready || g_rope_key_dim != head_dim || g_rope_key_theta != theta) {
-        const int cap = (int)(sizeof(g_rope_inv) / sizeof(g_rope_inv[0]));
-        for (int i = 0; i < half && i < cap; i++) {
-            g_rope_inv[i] = powf(theta, -2.0f * (float)i / (float)head_dim);
+    if (ws->rope_key_dim != head_dim || ws->rope_key_theta != theta) {
+        for (int i = 0; i < half; i++) {
+            ws->rope_inv[i] = powf(theta, -2.0f * (float)i / (float)head_dim);
         }
-        g_rope_key_dim = head_dim;
-        g_rope_key_theta = theta;
-        g_rope_ready = 1;
+        ws->rope_key_dim = head_dim;
+        ws->rope_key_theta = theta;
     }
+    for (int i = 0; i < half; i++) {
+        const float ang = (float)pos * ws->rope_inv[i];
+        const float c = cosf(ang), s = sinf(ang);
+        ws->rope_cos[i] = c;
+        ws->rope_sin[i] = s;
+    }
+}
+
+/* 只复用预计算表；乘法顺序与旧实现逐项一致。 */
+static void rope(float *vec, int n_heads, int head_dim,
+                 const float *rope_cos, const float *rope_sin)
+{
+    const int half = head_dim / 2;
     for (int h = 0; h < n_heads; h++) {
         float *v = vec + h * head_dim;
         for (int i = 0; i < half; i++) {
-            const float ang = (float)pos * g_rope_inv[i];
-            const float c = cosf(ang), s = sinf(ang);
+            const float c = rope_cos[i], s = rope_sin[i];
             const float x1 = v[i], x2 = v[i + half];
             v[i] = x1 * c - x2 * s;
             v[i + half] = x2 * c + x1 * s;
@@ -206,7 +206,7 @@ static void silu_mul(float *out, const float *g, const float *u, int n)
 
 /* 单个 cache（K 或 V）的数据字节数，**不含 scale**。
  * 前端必须按它分配 k_cache/v_cache：旧代码拿 feng_kv_bytes()（data+scale）
- * 的一半当数据缓冲，又另外分配 scale，手机 q2/block8 多占 50%（154→231 MiB）。 */
+ * 的一半当数据缓冲，又另外分配 scale，q2/block8 多占 50%（154→231 MiB）。 */
 size_t feng_kv_data_bytes(const feng_model_t *m, int ctx)
 {
 #if FENG_KV_INT8
@@ -579,17 +579,6 @@ static void q2_attn_range(void *arg, int part, int nparts)
 #if FENG_ATTN_PROF
         const unsigned pc0 = (unsigned)esp_cpu_get_cycle_count();
 #endif
-#if FENG_PHONE_NEON && FENG_PHONE_NEON_ATTN && FENG_Q2_LUT && \
-    (FENG_KV_Q2_BLOCK == 8)
-        /* 手机端（需显式 -DFENG_PHONE_NEON_ATTN=1）：一条 NEON 内核算完整个 t 区间（每 (t,blk) 两条 4 路 FMA 链 +
-         * 水平归约）。累加分组与标量链不同，结果在 fp32 噪声级（~1e-7 相对）；
-         * 并行来自上层按 head 切分，所以这里不再嵌套线程。 */
-        feng_neon_q2_attn_k(krow, ksrow, qh, scores, 0, c->pos + 1,
-                            c->qb, c->nb, c->scale,
-                            (const float (*)[4])g_q2_lut);
-        for (int t = 0; t <= c->pos; t++)
-            if (scores[t] > maxs) maxs = scores[t];
-#else
 #if FENG_Q2_LUT && FENG_Q2_PAIR
         {
             int t = 0;
@@ -672,7 +661,6 @@ static void q2_attn_range(void *arg, int part, int nparts)
             if (s > maxs) maxs = s;
         }
 #endif
-#endif  /* FENG_PHONE_NEON && FENG_Q2_LUT */
 #if FENG_ATTN_PROF
         {
             const unsigned pc1 = (unsigned)esp_cpu_get_cycle_count();
@@ -704,15 +692,6 @@ static void q2_attn_range(void *arg, int part, int nparts)
             const uint8_t *vrow = (const uint8_t *)c->kv->v_cache
                                   + ((size_t)c->l * c->nh + hh) * c->kv->ctx * c->qb;
             const uint16_t *vsrow = c->kv->v_scale + ((size_t)c->l * c->nh + hh) * c->kv->ctx * c->nb;
-#if FENG_PHONE_NEON && FENG_Q2_LUT && (FENG_KV_Q2_BLOCK == 8)
-            /* 手机端：8 维一块，乘法分组 (st*sv)*lu 与标量版逐字相同、每个 d 按 t
-             * 递增 —— 与标量路径逐位一致。内核硬编码 block8：其它 block 必须
-             * 回退标量，否则 block16 只算一半维度、block4 会写出 head_dim。 */
-            for (int blk = 0; blk < c->nb; blk++)
-                feng_neon_q2_attn_v(vrow, vsrow, scores, vacc, c->pos + 1,
-                                    c->qb, c->nb, blk,
-                                    (const float (*)[4])g_q2_lut);
-#else
 #if FENG_Q2_LUT && FENG_Q2_PAIR
             {
                 int t = 0;
@@ -799,7 +778,6 @@ static void q2_attn_range(void *arg, int part, int nparts)
 #endif
             }
 #endif
-#endif  /* FENG_PHONE_NEON && FENG_Q2_LUT */
             for (int d = 0; d < c->hd; d++) c->attn[hh * c->hd + d] = vacc[d] * inv;
 #if FENG_ATTN_PROF
             g_prof_cycles[2] += (unsigned long long)((unsigned)esp_cpu_get_cycle_count() - pv0);
@@ -891,7 +869,7 @@ static void kv_append_one(feng_kv_t *kv, const float *k, const float *v, int l, 
     }
 #elif FENG_KV_FP16
     /* [layer][ctx][hidden]，与 fp32 同一布局，只是每值 2 字节。
-     * 不学 q2 的 [layer][head][ctx]：fp16 KV 只在手机/PC 上用，
+     * 不学 q2 的 [layer][head][ctx]：fp16 KV 只在 PC 上用，
      * 定位是"精度参照"，越接近 fp32 路径越好验证。 */
     uint16_t *kc = (uint16_t *)kv->k_cache + (size_t)l * kv->ctx * h;
     uint16_t *vc = (uint16_t *)kv->v_cache + (size_t)l * kv->ctx * h;
@@ -948,7 +926,20 @@ static void attn_one(const feng_kv_t *kv, feng_workspace_t *ws,
         ac.bw = bw;
         ac.scale = scale;
         ac.scores = &g_scores[0][0];
-#if FENG_ATTN_PROF || FENG_ATTN_PARTS <= 1
+#if defined(FENG_USE_OMP) && !defined(ESP_PLATFORM) && !FENG_ATTN_PROF
+        /* part 内仍按原顺序做 K/softmax/V；part 间只写不相交的 head 与 score
+         * 缓冲，不引入跨 part 归约，因此累加顺序与单核逐位一致。 */
+        if (FENG_ATTN_PARTS > 1 && pos + 1 >= FENG_ATTN_OMP_MIN_TOKENS) {
+            const int nparts = FENG_ATTN_PARTS;
+            int part;    /* MSVC OpenMP 不允许在 for 语句内声明循环变量 */
+#pragma omp parallel for schedule(static) num_threads(nparts)
+            for (part = 0; part < nparts; part++) {
+                q2_attn_range(&ac, part, nparts);
+            }
+        } else {
+            q2_attn_range(&ac, 0, 1);
+        }
+#elif FENG_ATTN_PROF || FENG_ATTN_PARTS <= 1
         q2_attn_range(&ac, 0, 1);       /* profiling 的计数器非原子，串行跑 */
 #else
         feng_par_run(q2_attn_range, &ac, FENG_ATTN_PARTS);
@@ -1321,6 +1312,7 @@ float *feng_forward_ex(feng_model_t *m, feng_kv_t *kv, feng_workspace_t *ws, int
 #endif
 
     emb_lookup(m, token, x, h);
+    rope_prepare(ws, hd, pos, m->hdr.rope_theta);
 
     for (int l = 0; l < (int)m->hdr.n_layers; l++) {
         const feng_layer_t *L = &m->layers[l];
@@ -1339,8 +1331,8 @@ float *feng_forward_ex(feng_model_t *m, feng_kv_t *kv, feng_workspace_t *ws, int
                 memcpy(k + hh * hd, g_tmp, hd * sizeof(float));
             }
         }
-        rope(q, nh, hd, pos, m->hdr.rope_theta);
-        rope(k, nh, hd, pos, m->hdr.rope_theta);
+        rope(q, nh, hd, ws->rope_cos, ws->rope_sin);
+        rope(k, nh, hd, ws->rope_cos, ws->rope_sin);
 
         kv_append_one(kv, k, v, l, pos, nh, hd, h);
         attn_one(kv, ws, q, attn, l, pos, nh, hd, h);

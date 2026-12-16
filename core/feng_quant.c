@@ -4,13 +4,6 @@
  */
 #include "feng.h"
 
-#ifdef FENG_PHONE
-#include "feng_phone.h"          /* 手机端：NEON 运行期开关、线程池 */
-#if FENG_PHONE_NEON
-#include "feng_neon.h"           /* aarch64 int8 点积（SDOT）的 Q4 GEMV 内核 */
-#endif
-#endif
-
 #if defined(FENG_USE_CUDA)
 #include "feng_cuda.h"
 #endif
@@ -31,7 +24,7 @@
 static float s_q4_lut[256][2];
 static int s_q4_lut_ready;
 
-#if FENG_GEMV_A8 || FENG_GEMV_PIE || FENG_PHONE_NEON
+#if FENG_GEMV_A8 || FENG_GEMV_PIE
 /* A8/PIE 的激活量化缓冲区：每个 GEMV 调用准备一次（prepare），行循环只读。
  * 推理是单线程的，两个 SMP worker 都在 prepare 之后并发读同一份数据。 */
 #define A8_MAX_IN 1024
@@ -191,16 +184,16 @@ uint16_t feng_f32_to_f16(float f)
     return (uint16_t)((sign << 15) | ((uint32_t)(exp + 15) << 10) | (man >> 13));
 }
 
-/* 真正的 CPU 实现（不做 CUDA dispatch）；feng_gemv_range / feng_gemv3 共用。
- * FENG_HOT 必须留在这里：板端它是 IRAM_ATTR，循环体在 IRAM 执行；
- * 只标外层 wrapper 会让热循环退回 flash 取指（实测 +2.5% ms/token）。 */
-FENG_HOT static void gemv_range_cpu(const void *tensor, uint32_t dtype, const float *x, float *y,
-                                    int r0, int r1, int n_in)
-{
+/* ---------------- gemv 行级 helper（gemv_range_cpu 与 gemv3 融合并行区共用） ----------------
+ * 每行计算与原 gemv_range_cpu 内联循环逐项一致（同样的累加器与求和顺序），
+ * 保证「逐矩阵独立区域」与「融合区域」两条路径结果逐位相同。 */
+
+/* 默认线程数：OMP_NUM_THREADS 未显式设置时取逻辑核的 3/4。实测 i7-12700KF
+ * （20 逻辑核）默认全开会因 SMT/E 核拖累掉速（475 vs 664 tok/s）；用户可用
+ * OMP_NUM_THREADS 覆盖。 */
 #if defined(FENG_USE_OMP)
-    /* 默认线程数：OMP_NUM_THREADS 未显式设置时取逻辑核的 3/4。实测 i7-12700KF
-     * （20 逻辑核）默认全开会因 SMT/E 核拖累掉速（475 vs 664 tok/s）；用户可用
-     * OMP_NUM_THREADS 覆盖。 */
+static void feng_omp_init_default_threads(void)
+{
     static int s_omp_ready = 0;         /* POD 静态，无运行期构造 */
     if (!s_omp_ready) {
         s_omp_ready = 1;
@@ -210,20 +203,72 @@ FENG_HOT static void gemv_range_cpu(const void *tensor, uint32_t dtype, const fl
             if (cap < omp_get_max_threads()) omp_set_num_threads(cap);
         }
     }
+}
+#endif
+
+static inline float gemv_row_f16(const uint16_t *row, const float *x, int n_in)
+{
+    float acc = 0.f;
+    for (int i = 0; i < n_in; i++) {
+        acc += f16_to_f32(row[i]) * x[i];
+    }
+    return acc;
+}
+
+static inline float gemv_row_q4(const uint8_t *row, int n_blocks, const float *x)
+{
+    const uint8_t *scales = row;
+    const uint8_t *packed = row + (size_t)n_blocks * 2;
+    /* several independent accumulators: a single one serialises the FPU pipeline
+     * on the dependency chain (add latency x 32 madds per block) */
+    float a0 = 0.f, a1 = 0.f, a2 = 0.f, a3 = 0.f;
+    for (int b = 0; b < n_blocks; b++) {
+        uint16_t hs;
+        memcpy(&hs, scales + b * 2, 2);
+        const float scale = f16_to_f32(hs);
+        const uint8_t *p = packed + (size_t)b * 32;
+        const float *xb = x + (size_t)b * QK;
+        float s0 = 0.f, s1 = 0.f, s2 = 0.f, s3 = 0.f;
+        for (int j = 0; j < 32; j += 4) {
+            const uint8_t b0 = p[j], b1 = p[j + 1], b2 = p[j + 2], b3 = p[j + 3];
+#if FENG_GEMV_MADD
+            /* 纯 madd 链：每 2 个权重 2 个 FP 运算（对比下面的 3 个） */
+            s0 += s_q4_lut[b0][0] * xb[2 * j];
+            s0 += s_q4_lut[b0][1] * xb[2 * j + 1];
+            s1 += s_q4_lut[b1][0] * xb[2 * j + 2];
+            s1 += s_q4_lut[b1][1] * xb[2 * j + 3];
+            s2 += s_q4_lut[b2][0] * xb[2 * j + 4];
+            s2 += s_q4_lut[b2][1] * xb[2 * j + 5];
+            s3 += s_q4_lut[b3][0] * xb[2 * j + 6];
+            s3 += s_q4_lut[b3][1] * xb[2 * j + 7];
+#else
+            s0 += s_q4_lut[b0][0] * xb[2 * j] + s_q4_lut[b0][1] * xb[2 * j + 1];
+            s1 += s_q4_lut[b1][0] * xb[2 * j + 2] + s_q4_lut[b1][1] * xb[2 * j + 3];
+            s2 += s_q4_lut[b2][0] * xb[2 * j + 4] + s_q4_lut[b2][1] * xb[2 * j + 5];
+            s3 += s_q4_lut[b3][0] * xb[2 * j + 6] + s_q4_lut[b3][1] * xb[2 * j + 7];
+#endif
+        }
+        a0 += s0 * scale;
+        a1 += s1 * scale;
+        a2 += s2 * scale;
+        a3 += s3 * scale;
+    }
+    return (a0 + a1) + (a2 + a3);
+}
+
+/* 真正的 CPU 实现（不做 CUDA dispatch）；feng_gemv_range / feng_gemv3 共用。
+ * FENG_HOT 必须留在这里：板端它是 IRAM_ATTR，循环体在 IRAM 执行；
+ * 只标外层 wrapper 会让热循环退回 flash 取指（实测 +2.5% ms/token）。 */
+FENG_HOT static void gemv_range_cpu(const void *tensor, uint32_t dtype, const float *x, float *y,
+                                    int r0, int r1, int n_in)
+{
+#if defined(FENG_USE_OMP)
+    feng_omp_init_default_threads();
 #endif
     const uint8_t *base = (const uint8_t *)tensor;
     if (r1 <= r0 || n_in <= 0) return;
     if (dtype == FENG_DT_FP16) {
         const uint16_t *w = (const uint16_t *)tensor;
-#if FENG_PHONE_NEON
-        /* aarch64 且有 FP16 向量运算：vcvt_f32_f16 + vfmaq_f32。
-         * 不支持的老核心、或 --neon 0，都自动落到下面的标量循环。
-         * 两条路径**不逐位一致**（累加顺序不同），验收看 argmax 与 32 题判定。 */
-        if (feng_phone_neon_on() && feng_neon_fp16_ok()) {
-            feng_neon_fp16_gemv((const uint16_t *)tensor, x, y, r0, r1, n_in);
-            return;
-        }
-#endif
 #if defined(FENG_USE_OMP)
     /* MSVC（OpenMP 2.0 / vcomp）不允许在 for 语句里声明循环变量（C3015），
      * 所以变量提到外面声明；GCC/Clang 同样接受。 */
@@ -233,12 +278,7 @@ FENG_HOT static void gemv_range_cpu(const void *tensor, uint32_t dtype, const fl
 #else
     for (int o = r0; o < r1; o++) {
 #endif
-            const uint16_t *row = w + (size_t)o * n_in;
-            float acc = 0.f;
-            for (int i = 0; i < n_in; i++) {
-                acc += f16_to_f32(row[i]) * x[i];
-            }
-            y[o] = acc;
+            y[o] = gemv_row_f16(w + (size_t)o * n_in, x, n_in);
         }
         return;
     }
@@ -260,18 +300,6 @@ FENG_HOT static void gemv_range_cpu(const void *tensor, uint32_t dtype, const fl
     const int n_blocks = n_in / QK;
     const size_t row_bytes = (size_t)n_blocks * (2 + 32);
     q4_lut_init();
-#if FENG_PHONE_NEON
-    /* 手机端 NEON 内核（ARMv8.2 dotprod）：激活在 feng_gemv_a8_prepare 里量化成 int8，
-     * 权重的 4-bit nibble 用 vqtbl1q_s8 映射成 int8，一条 vdotq_s32 做 16 次乘加。
-     * 累加式与下面的标量 A8 路径**完全相同**（acc += (float)dot * (sw*sx)，同块顺序），
-     * 整数点积又是精确的，所以两条路径结果逐位一致——可以在 x86 上用标量 A8 先验数值，
-     * 再用 aarch64 跑同一份套件确认。没有 dotprod 的老核心（A53/A72）自动回退标量。 */
-    if (feng_phone_neon_on() && feng_neon_sdot_ok() &&
-        s_a8_x == x && s_a8_nin == n_in) {
-        feng_neon_q4_gemv(base, s_a8_xq, s_a8_xscale, y, r0, r1, n_in);
-        return;
-    }
-#endif
 #if FENG_GEMV_PIE
     /* PIE 内核：激活 int16（prepare 阶段已算好）+ 权重 LUT 展开 + vmulas.s16。
      * 整数点积与 A8 路径完全同源（同样的 xq/scale），结果应逐位一致。 */
@@ -359,46 +387,69 @@ FENG_HOT static void gemv_range_cpu(const void *tensor, uint32_t dtype, const fl
 #else
     for (int o = r0; o < r1; o++) {
 #endif
-        const uint8_t *row = base + (size_t)o * row_bytes;
-        const uint8_t *scales = row;
-        const uint8_t *packed = row + (size_t)n_blocks * 2;
-        /* several independent accumulators: a single one serialises the FPU pipeline
-         * on the dependency chain (add latency x 32 madds per block) */
-        float a0 = 0.f, a1 = 0.f, a2 = 0.f, a3 = 0.f;
-        for (int b = 0; b < n_blocks; b++) {
-            uint16_t hs;
-            memcpy(&hs, scales + b * 2, 2);
-            const float scale = f16_to_f32(hs);
-            const uint8_t *p = packed + (size_t)b * 32;
-            const float *xb = x + (size_t)b * QK;
-            float s0 = 0.f, s1 = 0.f, s2 = 0.f, s3 = 0.f;
-            for (int j = 0; j < 32; j += 4) {
-                const uint8_t b0 = p[j], b1 = p[j + 1], b2 = p[j + 2], b3 = p[j + 3];
-#if FENG_GEMV_MADD
-                /* 纯 madd 链：每 2 个权重 2 个 FP 运算（对比下面的 3 个） */
-                s0 += s_q4_lut[b0][0] * xb[2 * j];
-                s0 += s_q4_lut[b0][1] * xb[2 * j + 1];
-                s1 += s_q4_lut[b1][0] * xb[2 * j + 2];
-                s1 += s_q4_lut[b1][1] * xb[2 * j + 3];
-                s2 += s_q4_lut[b2][0] * xb[2 * j + 4];
-                s2 += s_q4_lut[b2][1] * xb[2 * j + 5];
-                s3 += s_q4_lut[b3][0] * xb[2 * j + 6];
-                s3 += s_q4_lut[b3][1] * xb[2 * j + 7];
-#else
-                s0 += s_q4_lut[b0][0] * xb[2 * j] + s_q4_lut[b0][1] * xb[2 * j + 1];
-                s1 += s_q4_lut[b1][0] * xb[2 * j + 2] + s_q4_lut[b1][1] * xb[2 * j + 3];
-                s2 += s_q4_lut[b2][0] * xb[2 * j + 4] + s_q4_lut[b2][1] * xb[2 * j + 5];
-                s3 += s_q4_lut[b3][0] * xb[2 * j + 6] + s_q4_lut[b3][1] * xb[2 * j + 7];
-#endif
-            }
-            a0 += s0 * scale;
-            a1 += s1 * scale;
-            a2 += s2 * scale;
-            a3 += s3 * scale;
-        }
-        y[o] = (a0 + a1) + (a2 + a3);
+        y[o] = gemv_row_q4(base + (size_t)o * row_bytes, n_blocks, x);
     }
 }
+
+#if defined(FENG_USE_OMP) && !defined(ESP_PLATFORM) && \
+    !FENG_GEMV_A8 && !FENG_GEMV_PIE
+/* 把 gemv3 的三个矩阵融合进一个 OpenMP 并行区。
+ * 动机（实测 i7-12700KF + MinGW libgomp，桌面有后台负载）：PC 每 token 约 78 个
+ * 独立并行区（11 层 × (qkv 3 + o 1 + gate/up 2 + down 1) + lm_head 1），libgomp
+ * 每区的 barrier/唤醒开销（数十 µs）吞掉并行收益——15 线程只有 ~1.2× 单线程，
+ * 反而 6 线程更快。qkv 与 gate/up 各融成一个区后每 token 45 个区。
+ * 每行仍走 gemv_row_*（行内累加器独立、无跨行归约，static 切分只决定哪行由哪个
+ * 线程算）→ 与逐矩阵独立区域逐位一致。w1/w2 可为 NULL（对应 n 为 0，不会访问）。 */
+static void gemv3_range_cpu_omp(const void *w0, const void *w1, const void *w2,
+                                uint32_t dtype, const float *x,
+                                float *y0, float *y1, float *y2,
+                                int n0, int n1, int n2, int n_in)
+{
+    feng_omp_init_default_threads();
+    const int total = n0 + n1 + n2;
+    if (total <= 0 || n_in <= 0) return;
+    if (dtype == FENG_DT_FP16) {
+        const uint16_t *a = (const uint16_t *)w0;
+        const uint16_t *b = w1 ? (const uint16_t *)w1 : a;
+        const uint16_t *c = w2 ? (const uint16_t *)w2 : a;
+        int o;
+#pragma omp parallel for schedule(static) if (total >= 128)
+        for (o = 0; o < total; o++) {
+            if (o < n0) y0[o] = gemv_row_f16(a + (size_t)o * n_in, x, n_in);
+            else if (o < n0 + n1) y1[o - n0] = gemv_row_f16(b + (size_t)(o - n0) * n_in, x, n_in);
+            else y2[o - n0 - n1] = gemv_row_f16(c + (size_t)(o - n0 - n1) * n_in, x, n_in);
+        }
+        return;
+    }
+#if FENG_FP16_WEIGHTS
+    if (dtype != FENG_DT_Q4) {
+        for (int o = 0; o < n0; o++) y0[o] = 0.0f;
+        for (int o = 0; o < n1; o++) y1[o] = 0.0f;
+        for (int o = 0; o < n2; o++) y2[o] = 0.0f;
+        return;
+    }
+#endif
+    if ((n_in % QK) != 0) {
+        for (int o = 0; o < n0; o++) y0[o] = 0.0f;
+        for (int o = 0; o < n1; o++) y1[o] = 0.0f;
+        for (int o = 0; o < n2; o++) y2[o] = 0.0f;
+        return;
+    }
+    const int n_blocks = n_in / QK;
+    const size_t row_bytes = (size_t)n_blocks * (2 + 32);
+    q4_lut_init();
+    const uint8_t *a = (const uint8_t *)w0;
+    const uint8_t *b = w1 ? (const uint8_t *)w1 : a;
+    const uint8_t *c = w2 ? (const uint8_t *)w2 : a;
+    int o;
+#pragma omp parallel for schedule(static) if (total >= 128)
+    for (o = 0; o < total; o++) {
+        if (o < n0) y0[o] = gemv_row_q4(a + (size_t)o * row_bytes, n_blocks, x);
+        else if (o < n0 + n1) y1[o - n0] = gemv_row_q4(b + (size_t)(o - n0) * row_bytes, n_blocks, x);
+        else y2[o - n0 - n1] = gemv_row_q4(c + (size_t)(o - n0 - n1) * row_bytes, n_blocks, x);
+    }
+}
+#endif
 
 FENG_HOT void feng_gemv_range(const void *tensor, uint32_t dtype, const float *x, float *y,
                      int r0, int r1, int n_in)
@@ -424,12 +475,17 @@ void feng_gemv3(const void *w0, const void *w1, const void *w2, uint32_t dtype,
         return;
     }
 #endif
-    /* 板端 / 手机：逐次 feng_gemv_par（各自的多核实现）；PC：直接走 CPU 实现，
+    /* 板端：逐次 feng_gemv_par（双核实现）；PC：直接走 CPU 实现，
      * 避免依赖 feng_smp（pc_sample_test 这类只链 feng_quant 的单测不需要 feng_smp）。 */
-#if defined(ESP_PLATFORM) || defined(FENG_PHONE)
+#if defined(ESP_PLATFORM)
     if (w0) feng_gemv_par(w0, dtype, x, y0, n_out0, n_in);
     if (w1) feng_gemv_par(w1, dtype, x, y1, n_out1, n_in);
     if (w2) feng_gemv_par(w2, dtype, x, y2, n_out2, n_in);
+#elif defined(FENG_USE_OMP) && !FENG_GEMV_A8 && !FENG_GEMV_PIE
+    /* PC + OpenMP：三矩阵融合为一个并行区（见 gemv3_range_cpu_omp），
+     * 每 token 并行区数量 ~78 → ~45，降低 libgomp 每区开销占比。 */
+    gemv3_range_cpu_omp(w0, w1, w2, dtype, x, y0, y1, y2,
+                        n_out0, n_out1, n_out2, n_in);
 #else
     if (w0) gemv_range_cpu(w0, dtype, x, y0, 0, n_out0, n_in);
     if (w1) gemv_range_cpu(w1, dtype, x, y1, 0, n_out1, n_in);

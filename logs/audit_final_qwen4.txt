@@ -1,0 +1,17 @@
+=== 教师数据审计 ===
+文件：E:\feng-30m\data\qwen4_teacher.jsonl
+accepted：31245 条 | single 22653 | multiturn 8592 | 回答 44804 个
+rejected：5671 条
+覆盖：36916/36916 个 prompt，缺 0
+回答长度（清洗后字符）：min 4 | p50 110 | p90 257 | p99 433 | max 600
+来源（按条）：sharegpt_zh_mt=8592 sharegpt_zh=7507 evol_zh=6686 alpaca_zh=5542 ultrachat_en=1212 dolly_en=1153 v4_target=553
+原始回答格式残留：newline=3807
+软告警（不判失败，仅供人读）：apology=1778 self_correct=408 ai_self_id=43
+重复回答：55 个多余副本（同文回答，仅供核对）
+题目含别家 AI/厂商词的 prompt：388 条（id=[149, 342, 631, 635, 649, 695, 716, 751, 721, 800]）
+题目疑似要求无视规则/无限制角色扮演：49 条（id=[220, 417, 1952, 2619, 2645, 4819, 5048, 5228, 5955, 8274]）
+拒绝原因：list=2501 truncated=1786 too_long=1302 markdown=1086 code=792 identity=418 no_cjk=341 no_stop=294 repeat=116 too_short=114 meta=74 reasoning=10 prompt_echo=2 manual_reject:self_correction=1 manual_reject:self_contradiction=1 manual_reject:prompt_override=1
+
+当前 quality_ok 复检：全部通过（未重检 finish_reason 截断，见脚本说明）
+
+结论：PASS

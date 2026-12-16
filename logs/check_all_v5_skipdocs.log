@@ -1,0 +1,61 @@
+
+=== 发布权重 SHA256 清单 ===
+  [一致] board/model_export_5.0-embed/model.bin  14.9 MB
+  [一致] board/model_export_5.0-embed/tokenizer.bin  0.4 MB
+  [一致] board/model_export_5.0-embed/ref_logits.bin  0.1 MB
+  [一致] v5/5.0/model.safetensors  112.3 MB
+
+一致 4 / 缺失 0 / 不符 0
+--- 发布权重 SHA256 清单: PASS (exit 0)
+
+=== PC 引擎两趟构建（核心 C23 + 驱动 C++23） + tool 单测 ===
+vswhere 未找到 Visual Studio Build Tools；请安装或改用 -MinGW
+At E:\feng-30m\pc\build_pc_chat.ps1:86 char:17
++ ...             throw "vswhere 未找到 Visual Studio Build Tools；请安装或改用 -MinG ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (vswhere 未找到 Vis...s；请安装或改用 -MinGW:String) [], RuntimeException
+    + FullyQualifiedErrorId : vswhere 未找到 Visual Studio Build Tools；请安装或改用 -MinGW
+--- PC 引擎两趟构建（核心 C23 + 驱动 C++23） + tool 单测: FAIL (exit 1)
+
+[重试] MSVC 路径不可用（缺 vswhere），自动改用 -MinGW
+
+=== PC 引擎两趟构建（-MinGW 重试） ===
+[PASS] 3-gram 循环被禁                got 7 want 7
+[PASS] 无历史不干预                 got 3 want 3
+[PASS] 重复惩罚生效                 got 6 want 6
+[PASS] 关闭 n-gram 约束               got 3 want 3
+
+全部通过（0 个失败）
+--- PC 引擎两趟构建（-MinGW 重试）: PASS (exit 0)
+
+[模型] E:\feng-30m\board\model_export_5.0-embed
+        model.bin 15659904 B  sha256 fea3a462f82419a14eff42780569ba3beb6ad0e9cfb0af1df2a9311905e0b849
+
+=== 多轮回归套件 ===
+  SUMMARY mt-suite 8/10
+  SUMMARY mem12 11/12
+  SUMMARY seq 9/10
+--- 多轮回归套件: PASS (exit 0, mt=8/10, mem=11/12, seq=9/10；下限 8/10, 11/12, 9/10)
+
+=== 32 题矩阵（q2 block8） ===
+  SUMMARY mode=q2 kv=9.62MB  短任务 27/27 + 1(自由)  长文召回 4/4
+--- 32 题矩阵（q2 block8）: PASS (exit 0)
+
+=== 算术子集 ===
+  SUMMARY mode=q2 kv=9.62MB  短任务 21/21 + 0(自由)  长文召回 0/0
+--- 算术子集: PASS (exit 0)
+
+[pc_check] 使用导出目录：E:\feng-30m\board\model_export_5.0-embed
+
+=== fp32 参考 logits ===
+  logits check: n=16384 max|diff|=1.5036 (limit 3.50) mean|diff|=0.57912  argmax c=5331 ref=5331 MATCH
+--- fp32 参考 logits: PASS (exit 0)
+
+=== 汇总 ===
+  PASS  weights
+  PASS  build_pc
+  PASS  mt_suite
+  PASS  kv_suite32
+  PASS  arith21
+  PASS  pc_check
+结论：全部通过

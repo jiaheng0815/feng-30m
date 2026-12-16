@@ -11,6 +11,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
+#include <errno.h>
+#include <limits.h>
 
 #include "feng.h"
 #include "feng_calc.h"
@@ -24,15 +27,31 @@ static void *xmalloc(size_t n)
     return p;
 }
 
+/* 完整消费十进制字符串，拒绝空白、符号、溢出和越界值。 */
+static int parse_decimal(const char *text, const char *name, long min, long max, long *out)
+{
+    char *end = NULL;
+    long value = 0;
+    if (!text || *text < '0' || *text > '9') goto invalid;
+    errno = 0;
+    value = strtol(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0' || value < min || value > max) goto invalid;
+    *out = value;
+    return 1;
+invalid:
+    fprintf(stderr, "%s 必须是 %ld..%ld 的十进制整数\n", name, min, max);
+    return 0;
+}
+
 /* 把字节位置向下取到 UTF-8 字符起始处：长文 filler/needle 插入点不能劈开汉字。 */
-static int utf8_floor(const unsigned char *s, int n)
+static size_t utf8_floor(const unsigned char *s, size_t n)
 {
     while (n > 0 && (s[n - 1] & 0xC0) == 0x80) n--;
     return n;
 }
 
 /* 把任意字节位置取到它所在 UTF-8 字符的起始处（用于 needle 插入点）。 */
-static int utf8_start(const unsigned char *s, int at)
+static size_t utf8_start(const unsigned char *s, size_t at)
 {
     while (at > 0 && (s[at] & 0xC0) == 0x80) at--;
     return at;
@@ -41,16 +60,32 @@ static int utf8_start(const unsigned char *s, int at)
 static unsigned char *read_file(const char *path, size_t *len)
 {
     FILE *f = fopen(path, "rb");
-    if (!f) { fprintf(stderr, "cannot open %s\n", path); exit(1); }
-    fseek(f, 0, SEEK_END);
-    const long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    unsigned char *buf = (unsigned char *)xmalloc((size_t)n + 1);
-    if (fread(buf, 1, (size_t)n, f) != (size_t)n) { fprintf(stderr, "short read\n"); exit(1); }
-    buf[n] = 0;
-    fclose(f);
-    *len = (size_t)n;
+    if (!f) { fprintf(stderr, "无法打开文件：%s\n", path); exit(1); }
+    unsigned char *buf = NULL;
+    long n = -1;
+    size_t size = 0;
+    const char *error = NULL;
+    if (fseek(f, 0, SEEK_END) != 0) { error = "fseek(SEEK_END) 失败"; goto fail; }
+    n = ftell(f);
+    if (n < 0 || (uintmax_t)n > (uintmax_t)SIZE_MAX - 1u) {
+        error = "文件长度无效或超出可分配范围";
+        goto fail;
+    }
+    size = (size_t)n;
+    if (fseek(f, 0, SEEK_SET) != 0) { error = "fseek(SEEK_SET) 失败"; goto fail; }
+    buf = (unsigned char *)malloc(size + 1);
+    if (!buf) { error = "文件缓冲分配失败"; goto fail; }
+    if (fread(buf, 1, size, f) != size) { error = "文件读取不完整"; goto fail; }
+    buf[size] = 0;
+    if (fclose(f) != 0) { f = NULL; error = "fclose 失败"; goto fail; }
+    f = NULL;
+    *len = size;
     return buf;
+fail:
+    fprintf(stderr, "%s：%s\n", error, path);
+    free(buf);
+    if (f && fclose(f) != 0) fprintf(stderr, "关闭文件失败：%s\n", path);
+    exit(1);
 }
 
 #if FENG_KV_Q2
@@ -171,11 +206,12 @@ int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : ".";
     const char *filler_file = argc > 2 ? argv[2] : "pc/prompt_long.txt";
-    const int needle_chars = argc > 3 ? atoi(argv[3]) : 5200;
-    if (needle_chars < 100) {
-        fprintf(stderr, "needle_chars 必须 >= 100（当前 %d）\n", needle_chars);
+    /* 16 MiB 远高于现有 32k token 测试所需，同时避免误传超大值撑爆分配与分词整数。 */
+    constexpr long max_needle_chars = 16L * 1024L * 1024L;
+    long needle_value = 5200;
+    if (argc > 3 && !parse_decimal(argv[3], "needle_chars", 100, max_needle_chars, &needle_value))
         return 2;
-    }
+    const int needle_chars = (int)needle_value;
     const char *suite = getenv("FENG_SUITE");
     const int use_arith = suite && strcmp(suite, "arith") == 0;
     const task_t *tasks = use_arith ? ARITH_TASKS : TASKS;
@@ -184,7 +220,11 @@ int main(int argc, char **argv)
     /* 上下文长度：默认 2048（板端工作点）。要测稀疏注意力/长文衰减，用
      * FENG_SUITE_CTX=8192 + 更大的 needle_chars 把 prompt 撑到 5k+ token，
      * 否则块数太少、稀疏选择根本不会丢块。 */
-    const int ctx = getenv("FENG_SUITE_CTX") ? atoi(getenv("FENG_SUITE_CTX")) : 2048;
+    long ctx_value = 2048;
+    const char *ctx_env = getenv("FENG_SUITE_CTX");
+    if (ctx_env && !parse_decimal(ctx_env, "FENG_SUITE_CTX", 16, FENG_MAX_SCORES, &ctx_value))
+        return 2;
+    const int ctx = (int)ctx_value;
     const int max_new = 48;
     char path[512];
     size_t mlen = 0, tlen = 0, flen = 0;
@@ -221,6 +261,8 @@ int main(int argc, char **argv)
     feng_workspace_t ws;
     const int h = m.hdr.hidden, ff = m.hdr.ffn, v = m.hdr.vocab;
     ws.max_ctx = ctx;
+    ws.rope_key_dim = 0;
+    ws.rope_key_theta = 0.0f;
     ws.x = (float *)xmalloc(sizeof(float) * h);
     ws.xn = (float *)xmalloc(sizeof(float) * h);
     ws.q = (float *)xmalloc(sizeof(float) * h);
@@ -246,6 +288,7 @@ int main(int argc, char **argv)
         const int is_needle = t >= n_tasks;
         if (!is_needle) {
             name = tasks[t].name; user = strdup(tasks[t].prompt); expect = tasks[t].expect;
+            if (!user) { fprintf(stderr, "prompt 分配失败：%s\n", name); return 2; }
         } else {
             const int k = t - n_tasks;
             const int pos_permille = NEEDLE_POS[k];
@@ -253,19 +296,38 @@ int main(int argc, char **argv)
             static char names[N_NEEDLE][16];
             snprintf(names[k], sizeof(names[k]), "召回%d%%", pos_permille / 10);
             name = names[k];
-            int body_n = needle_chars - 60;
-            user = (char *)xmalloc((size_t)body_n + 256);
-            for (int i = 0; i < body_n; i++) user[i] = (char)filler[i % (int)flen];
+            size_t body_n = (size_t)needle_chars - 60u;
+            const size_t user_cap = body_n + 256u;
+            user = (char *)xmalloc(user_cap);
+            for (size_t i = 0; i < body_n; i++) user[i] = (char)filler[i % flen];
             body_n = utf8_floor((const unsigned char *)user, body_n);
             user[body_n] = 0;
-            int at = utf8_start((const unsigned char *)user, body_n * pos_permille / 1000);
+            const size_t raw_at = (body_n / 1000u) * (size_t)pos_permille
+                                + (body_n % 1000u) * (size_t)pos_permille / 1000u;
+            if (raw_at > body_n) {
+                fprintf(stderr, "%s 插入位置越界：%zu > %zu\n", name, raw_at, body_n);
+                free(user); return 2;
+            }
+            const size_t at = utf8_start((const unsigned char *)user, raw_at);
             char fact[80];
-            const int fl = snprintf(fact, sizeof(fact), "（重要信息：快递柜取件码是 %s。）", expect);
-            memmove(user + at + fl, user + at, (size_t)(body_n - at));
-            memcpy(user + at, fact, (size_t)fl);
-            int w = body_n + fl;
-            w += snprintf(user + w, 200, "\n\n上文提到的快递柜取件码是多少？请只回答数字。");
-            user[w] = 0;
+            const int fact_written = snprintf(fact, sizeof(fact), "（重要信息：快递柜取件码是 %s。）", expect);
+            if (fact_written < 0 || (size_t)fact_written >= sizeof(fact)) {
+                fprintf(stderr, "%s 事实串构造失败\n", name);
+                free(user); return 2;
+            }
+            const size_t fact_n = (size_t)fact_written;
+            static const char suffix[] = "\n\n上文提到的快递柜取件码是多少？请只回答数字。";
+            const size_t suffix_n = sizeof(suffix) - 1u;
+            const size_t extra = fact_n + suffix_n + 1u;
+            if (at > body_n || extra > user_cap || body_n > user_cap - extra) {
+                fprintf(stderr, "%s 长文插入容量不足\n", name);
+                free(user); return 2;
+            }
+            memmove(user + at + fact_n, user + at, body_n - at);
+            memcpy(user + at, fact, fact_n);
+            const size_t w = body_n + fact_n;
+            memcpy(user + w, suffix, suffix_n);
+            user[w + suffix_n] = 0;
         }
 
         /* 计算 tool：算式题与固件一致，直接由 SoC 运算器回答（不经过模型） */
@@ -275,12 +337,26 @@ int main(int argc, char **argv)
             olen = (int)strlen(out);
         }
 
-        char *text = (char *)xmalloc(strlen(user) + 128);
-        snprintf(text, strlen(user) + 128,
+        const size_t user_len = strlen(user);
+        if (user_len > (size_t)INT_MAX - 64u || user_len + 64u > SIZE_MAX / sizeof(int)) {
+            fprintf(stderr, "%s 输入长度超出分词容量\n", name);
+            free(user); return 2;
+        }
+        const size_t id_cap = user_len + 64u;
+        char *text = (char *)xmalloc(user_len + 128u);
+        const int text_written = snprintf(text, user_len + 128u,
                  "<|im_start|>user\n%s<|im_end|>\n<|im_start|>assistant\n", user);
-        int *ids = (int *)xmalloc(sizeof(int) * (strlen(user) + 64));
-        const int n = feng_tok_encode(&tok, text, ids, (int)(strlen(user) + 64));
-        if (n + max_new > ctx) {
+        if (text_written < 0 || (size_t)text_written >= user_len + 128u) {
+            fprintf(stderr, "%s prompt 模板构造失败\n", name);
+            free(text); free(user); return 2;
+        }
+        int *ids = (int *)xmalloc(sizeof(int) * id_cap);
+        const int n = feng_tok_encode(&tok, text, ids, (int)id_cap);
+        if (n <= 0 || (size_t)n >= id_cap) {
+            fprintf(stderr, "%s 分词失败或输出被截断：%d/%zu tokens\n", name, n, id_cap);
+            free(ids); free(text); free(user); return 2;
+        }
+        if (n > ctx || max_new > ctx - n) {
             printf("%-10s SKIP (prompt %d tokens)\n", name, n);
             skipped++;
             free(ids); free(text); free(user); continue;

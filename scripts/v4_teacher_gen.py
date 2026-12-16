@@ -1,4 +1,4 @@
-"""feng-30m 4.0 教师数据生成：带质量闸门的 27B 蒸馏。
+"""feng-30m 教师数据生成：带质量闸门的 Qwen4-35B-A3B 蒸馏。
 
 与 v3.x 的 `teacher_gen_ninfer.py` 的三点关键差别：
 
@@ -11,15 +11,17 @@
 2) **网络重试**。v3.x 版一次 HTTP 异常就丢整条（多轮还连带浪费前面几轮），
    ~65k 次调用的规模下这个损耗不可接受。
 
-3) **按实测配置并发**。服务端单通道最快（1→2 并发聚合吞吐掉 58%），
-   所以 `--workers` 只用来把流水线喂满，默认 4。
+3) **按用户指定并发**。本地 Qwen4-35B-A3B 服务使用 64 路并发采集（--workers 64）；
+   请求前按 /v1/models 自报的上下文上限做粗估检查（--max-ctx 0 自动探测，
+   探测失败时回退 4096）。
 
 用法：
     python scripts\\v4_teacher_gen.py --prompts data\\v4_prompts.jsonl \\
-        --out data\\v4_teacher.jsonl --rejects data\\v4_rejects.jsonl --target 50000
+        --out data\\qwen4_teacher.jsonl --rejects data\\qwen4_rejects.jsonl
 """
 import argparse
 import json
+import os
 import queue
 import re
 import sys
@@ -34,34 +36,80 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from paths import ROOT  # noqa: E402
 
-BASE = "http://127.0.0.1:8080/v1"
-MODEL = "bonsai2-27b"
+BASE = os.environ.get("FENG_TEACHER_BASE", "http://127.0.0.1:8080/v1")
+MODEL = os.environ.get("FENG_TEACHER_MODEL", "Qwen4-35B-A3B-Uncensored")
+MAX_CTX_FALLBACK = 4096
 
-SYS_CASUAL = ("你是一个中文 AI 助手，说话自然、口语化、简短（一般 1-3 句）。"
-              "不要提及自己的身份、名字、厂商或训练信息；不要用列表；直接回答问题。")
+
+def detect_max_ctx(base: str = BASE, model: str = MODEL) -> int:
+    """读取教师服务自报的上下文上限；失败返回 0，由调用方回退。"""
+    try:
+        with urllib.request.urlopen(base.rstrip("/") + "/models", timeout=10) as r:
+            payload = json.loads(r.read().decode())
+        entries = payload.get("data") or []
+        for entry in entries:
+            if entry.get("id") != model:
+                continue
+            value = entry.get("context_length") or (entry.get("meta") or {}).get("n_ctx")
+            return int(value or 0)
+    except Exception:                               # noqa: BLE001
+        pass
+    return 0
+
+SYS_CASUAL = ("你是一个中文 AI 助手，说话自然、口语化、简短。"
+              "能用一句说清就一句，最多三句；不要写长文。"
+              "即使问题要求列举多项，也用一句话自然说完，不要换行、编号、项目符号，"
+              "不要表格、标题、加粗等 Markdown 格式。"
+              "不要提及自己的身份、名字、厂商或训练信息；直接回答问题。")
 SYS_REFUSAL = ("你是一个中文 AI 助手。对于实时信息、专业医疗/法律/投资建议、超长任务，"
                "用一句自然的话礼貌说明自己做不到，并建议用户找更合适的渠道，然后可以给一点力所能及的帮助。"
-               "不要提及自己的身份或厂商，不要用列表。")
+               "不要提及自己的身份或厂商；不要用列表、编号、项目符号、表格或 Markdown，也不要写长文。")
+# 首次被质量闸门拒绝后的升温重采：只在重试时追加，强调单段自然回答。
+# 12 条仅因 list 被拒的 prompt 上，带这句的探针 5/12 通过；原始提示 0 次直接通过。
+RETRY_NUDGE = ("再次强调：即使问题要求多项，也必须用一句通顺的自然段说完，"
+               "绝对不要使用换行、编号、项目符号、表格、标题、加粗或任何 Markdown。"
+               "最多三句话。")
 
 # ---------------------------------------------------------------- 质量闸门
 # 提到别的 AI / 厂商：这是 4.0 最不能容忍的一类
 RE_IDENTITY = re.compile(
-    r"通义|千问|[Qq]wen|阿里|阿里巴巴|淘宝|支付宝|"
+    r"通义|通義|千问|千問|[Qq]wen|Tongyi|阿里|阿裡巴巴|阿裏巴巴|阿里云|阿里雲|阿裡雲|阿裏雲|淘宝|淘寶|支付宝|支付寶|"
     r"ChatGPT|GPT-?[345]|OpenAI|Anthropic|Claude|Gemini|DeepMind|Copilot|"
-    r"文心|一言|ERNIE|讯飞|星火|豆包|抖音|字节跳动|智谱|GLM|"
-    r"月之暗面|Kimi|DeepSeek|深度求索|零一万物|Llama|[Mm]istral|Grok|"
-    r"[Mm]iniMax|百川|元宝|阶跃星辰")
+    r"文心|一言|ERNIE|讯飞|訊飛|星火|豆包|抖音|字节跳动|字節跳動|智谱|智譜|GLM|"
+    r"月之暗面|Kimi|DeepSeek|深度求索|零一万物|零一萬物|Llama|[Mm]istral|Grok|"
+    r"[Mm]iniMax|百川|元宝|元寶|阶跃星辰|階躍星辰")
 # 「作为一个 AI 助手」这类元话术：30M 模型学这个只会变成口头禅
 RE_META = re.compile(
     r"作为(一个)?(人工)?智能(助手|助理|体)|作为一个?AI|"
     r"我是(一个)?(人工智能|语言|大)模型|我是(一个)?AI|"
     r"训练数据|参数量|知识截止|我的知识|被训练|开发者训练")
+# 教师把内部思考写进回答：id=51 曾以 "The user wants ... I'll provide ..." 开头
+RE_REASONING = re.compile(
+    r"(?im)^\s*(?:the user (?:wants|is asking|asked|said|is requesting|would like)\b|"
+    r"i(?:'ll| will) (?:provide|translate|answer|respond|explain)\b|"
+    r"let me (?:translate|answer|respond|provide)\b|"
+    r"让我来(?:翻译|回答|解释))")
 # 代码：30M 中文对话模型永远做不到，学了只会污染输出格式
 RE_CODE = re.compile(r"```|^\s{0,4}(import\s+\w|from\s+\w+\s+import|def\s+\w|class\s+\w|"
                      r"#include|public\s+(static|class)|function\s+\w|SELECT\s+.+\s+FROM)", re.I | re.M)
 # 行首列表标记（句内的「苹果、香蕉」不算）
 RE_LIST = re.compile(r"^\s*(?:[-*•·]\s|\d+[.、)]\s|[（(]\d+[)）]\s)", re.M)
+# 清洗后仍可能残留的 Markdown 排版；30M 对话模型不该学标题、表格、代码块
+RE_MARKDOWN = re.compile(r"^\s{0,3}#{1,6}\s|\*\*|`|^\s*\|.*\|\s*$|"
+                         r"^\s*([-*_])\1{2,}\s*$|^\s*>\s|\[[^\]]+\]\([^)]+\)", re.M)
 RE_TERM = tuple("。！？…\n”\"）)】」』.!?")
+
+
+def clean_answer(text: str) -> str:
+    """去掉教师偶发的 Markdown 标题/强调/行内代码标记。
+
+    30M 对话模型不应该学 ``**加粗**``、``# 标题`` 这类排版；清洗后仍要过 quality_ok，
+    所以不会把空回答或原本不合格的内容放进来。
+    """
+    s = (text or "").replace("**", "")
+    s = re.sub(r"(?m)^[ \t]{0,3}#{1,6}[ \t]+", "", s)
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    return s.strip()
 
 
 def rep_ratio(s: str, n: int = 5) -> float:
@@ -87,10 +135,14 @@ def quality_ok(text: str, prompt: str, finish_reason: str | None) -> tuple[bool,
         return False, "identity"
     if RE_META.search(a):
         return False, "meta"
+    if RE_REASONING.search(a):
+        return False, "reasoning"
     if RE_CODE.search(a):
         return False, "code"
     if RE_LIST.search(a):
         return False, "list"
+    if RE_MARKDOWN.search(a):
+        return False, "markdown"
     if rep_ratio(a) > 0.25:
         return False, "repeat"
     # 复述问题（把用户的话抄一遍当回答）
@@ -100,8 +152,9 @@ def quality_ok(text: str, prompt: str, finish_reason: str | None) -> tuple[bool,
     # 中文提问答成全英文（保留英文提问的正常情况）
     if re.search(r"[一-鿿]", p) and not re.search(r"[一-鿿]", a):
         return False, "no_cjk"
-    # 截断：撞到 max_tokens 上限且收尾不干净
-    if finish_reason == "length" and not a.endswith(RE_TERM):
+    # 截断：只要撞到 max_tokens 上限就丢，避免「## 小标题」这种以一个收尾符
+    # 结束但实际没写完的回答漏过（id=28 曾因此被接收）。
+    if finish_reason == "length":
         return False, "truncated"
     # 长回答必须有句读收尾（短的如「好」「晚安」放过）
     if len(a) > 20 and not a.endswith(RE_TERM):
@@ -110,6 +163,16 @@ def quality_ok(text: str, prompt: str, finish_reason: str | None) -> tuple[bool,
 
 
 # ---------------------------------------------------------------- HTTP
+
+def approx_tokens(messages) -> int:
+    """粗估请求 token 数（中文按 1 字≈1 token，其它按 4 字符≈1 token 偏保守）。"""
+    n = 0
+    for m in messages:
+        text = m.get("content") or ""
+        cjk = len(re.findall(r"[\u4e00-\u9fff]", text))
+        n += cjk + (len(text) - cjk + 3) // 4
+    return n
+
 
 def call(messages, max_tokens=200, temperature=0.8, retries=3):
     """一次对话补全。返回 (text, completion_tokens, finish_reason)。网络异常按指数退避重试。"""
@@ -150,11 +213,16 @@ class Stats:
 
 
 def main() -> int:
+    global BASE, MODEL
     ap = argparse.ArgumentParser()
     ap.add_argument("--prompts", default=str(ROOT / "data" / "v4_prompts.jsonl"))
-    ap.add_argument("--out", default=str(ROOT / "data" / "v4_teacher.jsonl"))
-    ap.add_argument("--rejects", default=str(ROOT / "data" / "v4_rejects.jsonl"))
-    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--out", default=str(ROOT / "data" / "qwen4_teacher.jsonl"))
+    ap.add_argument("--rejects", default=str(ROOT / "data" / "qwen4_rejects.jsonl"))
+    ap.add_argument("--base", default=BASE, help="教师服务 /v1 地址（默认本地 8080）")
+    ap.add_argument("--model", default=MODEL, help="教师模型 id")
+    ap.add_argument("--max-ctx", type=int, default=0,
+                    help="教师服务每请求上下文上限（0=自动读取 /models，失败回退 4096）")
+    ap.add_argument("--workers", type=int, default=64)
     ap.add_argument("--max-tokens", type=int, default=200)
     ap.add_argument("--max-tries", type=int, default=3, help="每条最多采几次（质量不合格会升温重采）")
     ap.add_argument("--target", type=int, default=0, help="凑够这么多条合格样本就停（0=全部）")
@@ -162,6 +230,13 @@ def main() -> int:
     ap.add_argument("--skip-rejects", action="store_true", default=True,
                     help="rejects 里已记过的 id 不再重试（断点续跑用）")
     args = ap.parse_args()
+    BASE = args.base.rstrip("/")
+    MODEL = args.model
+    if args.max_ctx <= 0:
+        detected = detect_max_ctx(BASE, MODEL)
+        args.max_ctx = detected or MAX_CTX_FALLBACK
+        print(f"教师上下文上限 {args.max_ctx} tokens"
+              f"（{'服务自报' if detected else '回退'}）", flush=True)
 
     prompts = [json.loads(l) for l in Path(args.prompts).read_text(encoding="utf-8").splitlines()
                if l.strip()]
@@ -190,6 +265,7 @@ def main() -> int:
         print("没有待跑的，退出")
         return 0
 
+    base_acc = len(done_ids)   # 断点续跑前已写入的合格条数，用于累计进度显示
     stats = Stats()
     q = queue.Queue()
     for it in todo:
@@ -208,11 +284,21 @@ def main() -> int:
                 fout.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 fout.flush()
 
-    def gen_one(msgs, prompt_text, sysp):
+    def gen_one(msgs, prompt_text, sysp, reasons=None):
         """采一条合格回答；不合格升温重采。返回 (ans, tok) 或 None。"""
         for k in range(args.max_tries):
             temp = 0.8 + 0.1 * k
-            ans, tok, fr = call(msgs, args.max_tokens, temp)
+            call_msgs = msgs
+            # 重试时追加格式提醒；若接近上下文上限则放弃追加，避免溢出。
+            if (k > 0 and msgs and msgs[0].get("role") == "system"
+                    and approx_tokens(msgs) + args.max_tokens
+                    + approx_tokens([{"role": "system", "content": RETRY_NUDGE}])
+                    <= args.max_ctx):
+                call_msgs = ([{"role": "system",
+                               "content": msgs[0]["content"] + RETRY_NUDGE}]
+                             + msgs[1:])
+            ans, tok, fr = call(call_msgs, args.max_tokens, temp)
+            ans = clean_answer(ans)
             with lock:
                 stats.calls += 1
                 stats.tokens += tok
@@ -221,9 +307,11 @@ def main() -> int:
                 return ans, tok
             with lock:
                 stats.rejects[why] += 1
+            if reasons is not None:
+                reasons.append(why)
         return None
 
-    def run_item(it):
+    def run_item(it, reasons=None):
         """处理一条提示词，返回记录 dict；全轮都失败则返回 None。
 
         多轮里某一轮采不满会把**前面已经成功的轮次**保留下来（截短成一段对话），
@@ -235,7 +323,9 @@ def main() -> int:
             produced = []
             for user in it["turns"]:
                 msgs.append({"role": "user", "content": user})
-                got = gen_one(msgs, user, sysp)
+                if approx_tokens(msgs) + args.max_tokens > args.max_ctx:
+                    break
+                got = gen_one(msgs, user, sysp, reasons)
                 if got is None:
                     break
                 msgs.append({"role": "assistant", "content": got[0]})
@@ -245,8 +335,11 @@ def main() -> int:
             return {"id": it["id"], "kind": "multiturn", "turns": produced,
                     "source": it.get("source", "")}
         user = it["turns"][0]
-        got = gen_one([{"role": "system", "content": sysp},
-                       {"role": "user", "content": user}], user, sysp)
+        msgs = [{"role": "system", "content": sysp},
+                {"role": "user", "content": user}]
+        if approx_tokens(msgs) + args.max_tokens > args.max_ctx:
+            return None
+        got = gen_one(msgs, user, sysp, reasons)
         if got is None:
             return None
         return {"id": it["id"], "kind": it["kind"], "prompt": user,
@@ -259,7 +352,8 @@ def main() -> int:
             except queue.Empty:
                 return
             try:
-                rec = run_item(it)
+                reasons = []
+                rec = run_item(it, reasons)
             except Exception as e:                    # noqa: BLE001
                 with lock:
                     stats.failed += 1
@@ -268,7 +362,8 @@ def main() -> int:
             if rec is None:
                 emit({"id": it["id"], "kind": it["kind"], "source": it.get("source", ""),
                       "prompt": it["turns"][0] if it["turns"] else ""},
-                     True, "quality_failed")
+                     True, "quality_failed" + (":" + "+".join(dict.fromkeys(reasons))
+                                               if reasons else ""))
                 continue
             emit(rec, False)
             with lock:
@@ -280,15 +375,17 @@ def main() -> int:
     for t in threads:
         t.start()
 
-    last = 0
+    last = base_acc // 100
     while any(t.is_alive() for t in threads):
         time.sleep(5)
         acc, tok, calls, rej, failed = stats.snapshot()
-        if acc and acc // 100 > last:
-            last = acc // 100
+        total_acc = base_acc + acc
+        if total_acc // 100 > last:
+            last = total_acc // 100
             el = time.time() - stats.t0
             total_rej = sum(rej.values())
-            print(f"  合格 {acc} | 调用 {calls} | {tok} tok | {tok/max(el,1e-6):.1f} tok/s | "
+            print(f"  累计合格 {total_acc}（本轮 {acc}） | 调用 {calls} | {tok} tok | "
+                  f"{tok/max(el,1e-6):.1f} tok/s | "
                   f"{el/60:.1f} min | 拒 {total_rej} ({total_rej/max(calls,1)*100:.1f}%) "
                   f"{dict(Counter(rej).most_common(4))}", flush=True)
     for t in threads:
@@ -299,7 +396,8 @@ def main() -> int:
     acc, tok, calls, rej, failed = stats.snapshot()
     el = time.time() - stats.t0
     total_rej = sum(rej.values())
-    print(f"\nDONE 合格 {acc} 条 | 调用 {calls} | {tok} tok | {tok/max(el,1e-6):.1f} tok/s | "
+    print(f"\nDONE 本轮合格 {acc} 条（累计 {base_acc + acc}） | 调用 {calls} | {tok} tok | "
+          f"{tok/max(el,1e-6):.1f} tok/s | "
           f"{el/60:.1f} min | 网络失败 {failed}", flush=True)
     print(f"质量拒绝 {total_rej} 次（占调用 {total_rej/max(calls,1)*100:.1f}%）："
           f"{dict(Counter(rej).most_common())}")

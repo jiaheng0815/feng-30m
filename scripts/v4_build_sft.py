@@ -1,7 +1,8 @@
 """把 v4.0 的教师输出合并成训练用的 SFT 数据集。
 
 输入（都来自 `data/`）：
-  - `v4_teacher.jsonl`   教师生成：单轮是 `{prompt, response}`，多轮是 `{turns:[{user,assistant}]}`
+  - `qwen4_teacher.jsonl` 教师生成（Qwen4-35B-A3B）：单轮是 `{prompt, response}`，多轮是 `{turns:[{user,assistant}]}`
+    （旧 27B 教师数据 `v4_teacher.jsonl` 仍可用 `--teacher` 显式指定）
   - `v4_identity.jsonl`  身份池（**手写答案，不经教师**，已经是 messages 格式）
 
 输出：`data/v4_sft.jsonl`，统一成 `{"messages": [{"role","content"}, ...]}`，
@@ -27,7 +28,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from paths import ROOT  # noqa: E402
-from v4_teacher_gen import quality_ok, RE_IDENTITY  # noqa: E402
+from v4_teacher_gen import clean_answer, quality_ok, RE_IDENTITY  # noqa: E402
 import chat_probe_heldout as H1  # noqa: E402
 import chat_probe_heldout2 as H2  # noqa: E402
 
@@ -53,10 +54,25 @@ def h(s: str) -> str:
     return hashlib.md5(s.encode()).hexdigest()[:16]
 
 
+def load_exclude_ids(spec: str) -> set[int]:
+    """人工复核排除清单：JSON 文件（id 列表，或 {"ids": [...]}）或逗号分隔的 id。"""
+    if not spec:
+        return set()
+    p = Path(spec)
+    if p.exists():
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            raw = raw.get("ids", [])
+        return {int(x) for x in raw}
+    return {int(x.strip()) for x in spec.split(",") if x.strip()}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--teacher", default=str(DATA / "v4_teacher.jsonl"))
+    ap.add_argument("--teacher", default=str(DATA / "qwen4_teacher.jsonl"))
     ap.add_argument("--identity", default=str(DATA / "v4_identity.jsonl"))
+    ap.add_argument("--exclude-ids", default="",
+                    help="人工复核排除的教师样本 id：JSON 列表文件或逗号分隔")
     # 额外的手写补丁（messages 格式），过同一套二次质检后合入。
     # 用途：教师蒸馏覆盖不到的类别——池子里纯寒暄 0 条、身份提问 19 条，
     # 而 chat_probe.py 的 42 题里有 7 题寒暄 + 6 题身份/能力。
@@ -79,6 +95,7 @@ def main() -> int:
     a = ap.parse_args()
 
     held = held_prompts()
+    exclude_ids = load_exclude_ids(a.exclude_ids)
     seen: set[str] = set()
     rows: list[dict] = []
     drop = Counter()
@@ -93,7 +110,7 @@ def main() -> int:
         译全被拦掉，而 chat_probe.py 有 4 题、两套留出题各 1 题就是考翻译的。
         教师数据（--teacher）**不开**这个口子，那里退化确实是坏信号。
         """
-        p, ans = norm(prompt), (answer or "").strip()
+        p, ans = norm(prompt), clean_answer(answer)
         if norm(p) in held:
             drop["留出题污染"] += 1
             return False
@@ -127,6 +144,9 @@ def main() -> int:
             except Exception:
                 drop["解析失败"] += 1
                 continue
+            if r.get("id") in exclude_ids:
+                drop["人工排除"] += 1
+                continue
             s = r.get("source", "?")
             if r.get("kind") == "multiturn":
                 turns = r.get("turns") or []
@@ -136,7 +156,7 @@ def main() -> int:
                 # 逐轮质检：任何一轮不合格就整段丢弃（训练时整段是一个样本）
                 msgs, bad = [], False
                 for t in turns:
-                    u, ans = t.get("user", ""), t.get("assistant", "")
+                    u, ans = t.get("user", ""), clean_answer(t.get("assistant", ""))
                     if not keep(u, ans, s):
                         bad = True
                         break
@@ -147,7 +167,7 @@ def main() -> int:
                 rows.append({"messages": msgs, "source": s, "kind": "multiturn"})
                 n_mt += 1
             else:
-                p, ans = r.get("prompt", ""), r.get("response", "")
+                p, ans = r.get("prompt", ""), clean_answer(r.get("response", ""))
                 if not p:
                     drop["空提示"] += 1
                     continue

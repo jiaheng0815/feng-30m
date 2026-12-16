@@ -1,0 +1,11 @@
+{
+ "model": "v4\\board5_Hd0.1",
+ "data": "data\\v4_val.jsonl",
+ "samples": 633,
+ "assistant_tokens": 83876,
+ "all_tokens": 106507,
+ "nll_assistant": 420162.1208947506,
+ "nll_all": 540162.8386688232,
+ "ppl_assistant": 149.80354386418125,
+ "ppl_all": 159.43211032201128
+}

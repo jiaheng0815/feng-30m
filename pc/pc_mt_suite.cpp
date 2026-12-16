@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 #include "feng.h"
 #include "feng_tokenizer.h"
@@ -82,16 +83,32 @@ static void *xmalloc(size_t n)
 static unsigned char *read_file(const char *path, size_t *len)
 {
     FILE *f = fopen(path, "rb");
-    if (!f) { fprintf(stderr, "cannot open %s\n", path); exit(1); }
-    fseek(f, 0, SEEK_END);
-    const long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    unsigned char *buf = (unsigned char *)xmalloc((size_t)n + 1);
-    if (fread(buf, 1, (size_t)n, f) != (size_t)n) { fprintf(stderr, "short read\n"); exit(1); }
-    buf[n] = 0;
-    fclose(f);
-    *len = (size_t)n;
+    if (!f) { fprintf(stderr, "无法打开文件：%s\n", path); exit(1); }
+    unsigned char *buf = NULL;
+    long n = -1;
+    size_t size = 0;
+    const char *error = NULL;
+    if (fseek(f, 0, SEEK_END) != 0) { error = "fseek(SEEK_END) 失败"; goto fail; }
+    n = ftell(f);
+    if (n < 0 || (uintmax_t)n > (uintmax_t)SIZE_MAX - 1u) {
+        error = "文件长度无效或超出可分配范围";
+        goto fail;
+    }
+    size = (size_t)n;
+    if (fseek(f, 0, SEEK_SET) != 0) { error = "fseek(SEEK_SET) 失败"; goto fail; }
+    buf = (unsigned char *)malloc(size + 1);
+    if (!buf) { error = "文件缓冲分配失败"; goto fail; }
+    if (fread(buf, 1, size, f) != size) { error = "文件读取不完整"; goto fail; }
+    buf[size] = 0;
+    if (fclose(f) != 0) { f = NULL; error = "fclose 失败"; goto fail; }
+    f = NULL;
+    *len = size;
     return buf;
+fail:
+    fprintf(stderr, "%s：%s\n", error, path);
+    free(buf);
+    if (f && fclose(f) != 0) fprintf(stderr, "关闭文件失败：%s\n", path);
+    exit(1);
 }
 
 int main(int argc, char **argv)
@@ -132,6 +149,8 @@ int main(int argc, char **argv)
     feng_workspace_t ws;
     const int h = m.hdr.hidden, ff = m.hdr.ffn, v = m.hdr.vocab;
     ws.max_ctx = ctx;
+    ws.rope_key_dim = 0;
+    ws.rope_key_theta = 0.0f;
     ws.x = (float *)xmalloc(sizeof(float) * h);
     ws.xn = (float *)xmalloc(sizeof(float) * h);
     ws.q = (float *)xmalloc(sizeof(float) * h);

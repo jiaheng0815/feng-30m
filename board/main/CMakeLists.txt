@@ -119,6 +119,18 @@ option(FENG_BENCH_CTX "benchmark attention at 256/1024/2048 ctx on boot" OFF)
 if(FENG_BENCH_CTX)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE FENG_BENCH_CTX=1)
 endif()
+# FENG_BENCH_GEMV 的宏定义必须在这里补：上面的 option 块在 idf_component_register
+# 之前，${COMPONENT_LIB} 尚不存在，只能在那里加源文件；没有这行时
+# -DFENG_BENCH_GEMV=ON 只编入 feng_gemv_bench.c 而 main.c 的 #if 仍为 0，
+# 剖析函数编进去却没人调用（静默空转）。
+if(FENG_BENCH_GEMV)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE FENG_BENCH_GEMV=1)
+endif()
+# PSRAM 顺序读带宽探针（main.c 的 bench_psram；与 flash mmap stream read 同测法）。
+option(FENG_BENCH_PSRAM "psram sequential read bandwidth probe on boot" OFF)
+if(FENG_BENCH_PSRAM)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE FENG_BENCH_PSRAM=1)
+endif()
 # q2 注意力按 head 切给两个核。设 1 退回单核，用于 A/B 与逐字对比。
 set(FENG_ATTN_PARTS 2 CACHE STRING "q2 attention parts (1=single core, 2=dual core)")
 target_compile_definitions(${COMPONENT_LIB} PRIVATE FENG_ATTN_PARTS=${FENG_ATTN_PARTS})

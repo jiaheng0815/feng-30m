@@ -39,27 +39,13 @@ extern "C" {
 #if FENG_KV_Q2 && ((FENG_KV_Q2_BLOCK) <= 0 || (FENG_KV_Q2_BLOCK) % 4 != 0)
 #error "FENG_KV_Q2_BLOCK 必须是正的 4 的倍数"
 #endif
-/* fp16 KV：每值 2 字节、无 scale。只在手机/PC 上有意义——板端 16 MB PSRAM 下
+/* fp16 KV：每值 2 字节、无 scale。只在 PC 上有意义——板端 16 MB PSRAM 下
  * 2048 上下文要 40.4 MB，放不下（q2 只要 9.62 MB）。 */
 #ifndef FENG_KV_FP16
 #define FENG_KV_FP16 0
 #endif
 #if (FENG_KV_INT8 + FENG_KV_Q2 + FENG_KV_FP16) > 1
 #error "FENG_KV_INT8 / FENG_KV_Q2 / FENG_KV_FP16 只能选一个"
-#endif
-/* 手机端平台层：FENG_PHONE_MAX_CTX（上下文上限）、NEON 开关、线程池声明。
- * 板端 / PC 不定义 FENG_PHONE，这一整块不参与编译。 */
-#ifdef FENG_PHONE
-#include "feng_phone.h"
-#endif
-
-/* q2 注意力 K 打分的 NEON 内核默认**关闭**。
- * 原因：它的累加分组是 4 路并行，与标量链不同（~1e-7 相对差），实测在
- * P30 Pro 上把「翻译-再见」从 Goodbye 翻成 Good morning（32 题 27→26）。
- * V 段的 NEON 内核是逐位一致的（乘法分组与标量逐字相同），所以保留。
- * 想要速度就 -DFENG_PHONE_NEON_ATTN=1，但必须重跑 32 题与长文套件。 */
-#ifndef FENG_PHONE_NEON_ATTN
-#define FENG_PHONE_NEON_ATTN 0
 #endif
 /* q2 注意力内层用字节 LUT 取代移位/掩码/整数转浮点（数值与原式完全一致，结果逐位不变）。
  * 默认开；-DFENG_Q2_LUT=0 可切回原实现做 A/B。 */
@@ -163,14 +149,10 @@ enum {
 };
 
 /* 固定工作区上限（全部有加载期校验；改模型规格时要同步改这里）。
- * FENG_MAX_SCORES 默认 4096：板端 2048、PC/手机 4096 足够；PC 要跑 32k
+ * FENG_MAX_SCORES 默认 4096：板端 2048、PC 4096 足够；PC 要跑 32k
  * 可以在构建时 -DFENG_MAX_SCORES=32768。 */
 #ifndef FENG_MAX_SCORES
-#ifdef FENG_PHONE
-#define FENG_MAX_SCORES FENG_PHONE_MAX_CTX   /* 手机：与上下文上限一致 */
-#else
 #define FENG_MAX_SCORES 4096
-#endif
 #endif
 #ifndef FENG_MAX_HEAD_DIM
 #define FENG_MAX_HEAD_DIM 128            /* q2 V 段 vacc[] 与 rope 表的上限 */
@@ -186,7 +168,7 @@ typedef enum { FENG_DT_FP16 = 0, FENG_DT_Q4 = 1 } feng_dtype_t;
  *
  * **默认 0，板端永远保持 0**：关掉时下面所有新增字段/分支都会被预处理器去掉，
  * 板端编出来的代码与改造前逐 token 相同（固件体积必须仍是 257,104 B）。
- * PC 与手机端在构建时显式 `-DFENG_FP16_WEIGHTS=1`（手机副本在 feng.h 里直接定义）。
+ * PC 在构建时显式 `-DFENG_FP16_WEIGHTS=1`（离线验证用）。
  *
  * 为什么需要它：以前 `feng_llm.c` 硬编码 `FENG_DT_Q4`，而导出器在
  * `shape[1] % 64 != 0` 时会写 fp16 矩阵——运行时不报错、logits 全错。 */
@@ -255,7 +237,7 @@ void feng_gemv_par(const void *tensor, uint32_t dtype, const float *x, float *y,
                    int n_out, int n_in);
 
 /* 通用两核并行：把 [0,nparts) 分给 worker；回调必须自己保证各 part 写不相交。
- * 板端用两个常驻 worker，PC/手机没有 worker 时顺序执行（结果不变）。
+ * 板端用两个常驻 worker，PC 没有 worker 时顺序执行（结果不变）。
  * 目前只给 q2 注意力的按 head 切分用；不要在回调里再调用 feng_gemv_par
  * （会重入同一组 worker）。 */
 typedef void (*feng_par_fn)(void *arg, int part, int nparts);
@@ -289,6 +271,13 @@ typedef struct {
     float *x, *xn, *q, *k, *v, *attn, *proj, *gate, *up, *ffn, *logits;
     float *scratch;
     int max_ctx;
+    /* 每个 token 的 RoPE 表只算一次，供所有层的 q/k 复用。长度受模型加载期
+     * head_dim <= FENG_MAX_HEAD_DIM 校验约束；缓存随 workspace 走，不引入全局状态。 */
+    float rope_inv[FENG_MAX_HEAD_DIM / 2];
+    float rope_cos[FENG_MAX_HEAD_DIM / 2];
+    float rope_sin[FENG_MAX_HEAD_DIM / 2];
+    int rope_key_dim;       /* 0 = 尚未初始化；所有 workspace 初始化点必须清零 */
+    float rope_key_theta;
 } feng_workspace_t;
 
 /* 总量（K+V 数据 + 两份 scale），只用于显示/预算。 */

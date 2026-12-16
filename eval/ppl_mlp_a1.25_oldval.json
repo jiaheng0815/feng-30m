@@ -1,0 +1,11 @@
+{
+ "model": "v4\\mlp_a1.25",
+ "data": "data\\v4_val.oldteacher_20261017.jsonl",
+ "samples": 689,
+ "assistant_tokens": 62366,
+ "all_tokens": 86101,
+ "nll_assistant": 244906.50944056362,
+ "nll_all": 362126.2504940033,
+ "ppl_assistant": 50.75060174923443,
+ "ppl_all": 67.0763114736745
+}

@@ -384,6 +384,7 @@ static int looks_like_role(const char *v)
 /* ---- 学习 ---- */
 int feng_mem_learn(const char *user)
 {
+    if (user == NULL) return 0;
     int changed = 0;
     char v[VAL_CAP], key[KEY_CAP];
 
@@ -485,6 +486,7 @@ static int answer_fmt(char *out, int cap, const char *fmt, const char *a, const 
 /* ---- 回答 ---- */
 int feng_mem_answer(const char *user, char *answer, int answer_sz)
 {
+    if (user == NULL || answer == NULL || answer_sz <= 0) return 0;
     /* 身份（固定口径） */
     static const char *id_q[] = {"你叫什么名字", "你叫什么", "你是谁", "你的名字是什么",
                                  "你是谁开发的", "谁训练了你"};
@@ -629,7 +631,9 @@ static void export_val(char *dst, int cap, const char *src)
     if (cap <= 0) return;
     for (; src[i] && i < cap - 1; i++) {
         const char c = src[i];
-        dst[i] = (c == '\t' || c == '\n' || c == '\r') ? ' ' : c;
+        /* 清洗集必须与 valid_utf8 的拒收集一致：所有控制字符（0x01-0x1F、0x7F）
+         * 都换成空格，否则含控制字符的值导出后过不了导入校验（A-02）。 */
+        dst[i] = ((unsigned char)c < 0x20u || c == 0x7f) ? ' ' : c;
     }
     dst[i] = 0;
 }
@@ -669,49 +673,106 @@ int feng_mem_export(char *out, int cap)
     return n;
 }
 
+static int valid_utf8(const char *s, size_t n)
+{
+    size_t i = 0;
+    while (i < n) {
+        const unsigned char c = (unsigned char)s[i];
+        if ((c < 0x20u && c != '\t') || c == 0x7fu) return 0;
+        const int len = u8seq(s + i, n - i);
+        if (len <= 0) return 0;
+        i += (size_t)len;
+    }
+    return 1;
+}
+
+static int valid_import_record(const char *line)
+{
+    if (!line[0]) return 1;
+    if (!valid_utf8(line, strlen(line))) return 0;
+    const char *t1 = strchr(line, '\t');
+    if (!t1) return 0;
+    char type[16];
+    const size_t type_len = (size_t)(t1 - line);
+    if (type_len == 0 || type_len >= sizeof(type)) return 0;
+    memcpy(type, line, type_len);
+    type[type_len] = 0;
+    if (strcmp(type, "slot") == 0) {
+        const char *t2 = strchr(t1 + 1, '\t');
+        if (!t2 || !t2[1] || strchr(t2 + 1, '\t')) return 0;
+        /* 键长 = t1 与 t2 之间的距离。t1 处的制表符没有置 0，
+         * strlen(t1+1) 量到的是「键+tab+值」整段——旧写法把合法长槽位
+         * （电话号码、长日期）误拒，再被 all-or-nothing 放大成整份记忆丢失（A-01）。 */
+        return (size_t)(t2 - (t1 + 1)) < KEY_CAP && strlen(t2 + 1) < VAL_CAP;
+    }
+    if (strcmp(type, "name") == 0 || strcmp(type, "city") == 0 ||
+        strcmp(type, "pet") == 0 || strcmp(type, "forgot") == 0) {
+        const size_t cap = strcmp(type, "forgot") == 0 ? KEY_CAP : VAL_CAP;
+        return t1[1] && !strchr(t1 + 1, '\t') && strlen(t1 + 1) < cap;
+    }
+    return 0;
+}
+
+static int valid_import_text(const char *text)
+{
+    const char *p = text;
+    while (*p) {
+        const char *e = strchr(p, '\n');
+        const size_t raw_len = e ? (size_t)(e - p) : strlen(p);
+        if (raw_len >= 256) return 0;
+        char line[256];
+        memcpy(line, p, raw_len);
+        line[raw_len] = 0;
+        size_t len = raw_len;
+        if (len && line[len - 1] == '\r') line[--len] = 0;
+        if (!valid_import_record(line)) return 0;
+        p = e ? e + 1 : p + raw_len;
+    }
+    return 1;
+}
+
 int feng_mem_import(const char *text)
 {
-    if (text == NULL) return 0;
+    if (text == NULL || !valid_import_text(text)) return 0;
     feng_mem_clear();
     int got = 0;
     const char *p = text;
     while (*p) {
         const char *e = strchr(p, '\n');
-        size_t len = e ? (size_t)(e - p) : strlen(p);
+        const size_t raw_len = e ? (size_t)(e - p) : strlen(p);
         char line[256];
-        if (len >= sizeof(line)) len = sizeof(line) - 1;
-        memcpy(line, p, len);
-        line[len] = 0;
-        if (len > 0 && line[len - 1] == '\r') line[--len] = 0;
+        memcpy(line, p, raw_len);
+        line[raw_len] = 0;
+        if (raw_len && line[raw_len - 1] == '\r') line[raw_len - 1] = 0;
         char *t1 = strchr(line, '\t');
         if (t1 != NULL) {
             *t1 = 0;
             char *t2 = strchr(t1 + 1, '\t');
             if (t2 != NULL) *t2 = 0;
-            if (strcmp(line, "name") == 0 && t1[1]) {
+            if (strcmp(line, "name") == 0) {
                 copy_utf8(g_name, VAL_CAP, t1 + 1);
-                g_has_name = g_name[0] != 0;
+                g_has_name = 1;
                 clear_forgot("名字");
-                got |= g_has_name;
-            } else if (strcmp(line, "city") == 0 && t1[1]) {
+                got = 1;
+            } else if (strcmp(line, "city") == 0) {
                 copy_utf8(g_city, VAL_CAP, t1 + 1);
-                g_has_city = g_city[0] != 0;
+                g_has_city = 1;
                 clear_forgot("城市");
-                got |= g_has_city;
-            } else if (strcmp(line, "pet") == 0 && t1[1]) {
+                got = 1;
+            } else if (strcmp(line, "pet") == 0) {
                 copy_utf8(g_pet, VAL_CAP, t1 + 1);
-                g_has_pet = g_pet[0] != 0;
+                g_has_pet = 1;
                 clear_forgot("宠物");
-                got |= g_has_pet;
-            } else if (strcmp(line, "slot") == 0 && t2 != NULL && t2[1]) {
+                got = 1;
+            } else if (strcmp(line, "slot") == 0) {
                 slot_put(t1 + 1, t2 + 1);
                 got = 1;
-            } else if (strcmp(line, "forgot") == 0 && t1[1]) {
+            } else if (strcmp(line, "forgot") == 0) {
                 mark_forgot(t1 + 1);
                 got = 1;
             }
         }
-        p = e ? e + 1 : p + len;
+        p = e ? e + 1 : p + raw_len;
     }
     if (got) g_dirty = 1;
     return got;

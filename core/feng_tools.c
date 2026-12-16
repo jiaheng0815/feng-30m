@@ -213,8 +213,9 @@ int feng_time_answer(const char *user, char *answer, int answer_sz)
     int days = 0;
     if (days_offset(user, &days)) {
         char d[96], t[128];
-        feng_time_format_date_utc8(now + (long long)days * 86400, d, sizeof(d));
-        feng_time_format_utc8(now, t, sizeof(t));
+        const long long base = clamp_epoch(now);
+        feng_time_format_date_utc8(base + (long long)days * 86400, d, sizeof(d));
+        feng_time_format_utc8(base, t, sizeof(t));
         if (days > 0) snprintf(answer, (size_t)answer_sz, "%d 天后是 %s。", days, d);
         else if (days < 0) snprintf(answer, (size_t)answer_sz, "%d 天前是 %s。", -days, d);
         else snprintf(answer, (size_t)answer_sz, "今天是 %s。", d);

@@ -13,7 +13,6 @@
 | `pc_` | PC 引擎（32 题矩阵、多轮套件、基准） | `pc_kv_suite32_v3_19b6_q2b8.txt`（27/27+4/4） |
 | `esp32_` | 串口交互脚本的输出 | `esp32_multi.txt`、`esp32_chat_bench.txt` |
 | `v3` / `v2` | 训练与导出日志 | `v3_19_pc4_train.txt` |
-| `phone_` | 手机端（Termux / Android） | — |
 | `teacher_` / `ninfer_` | 教师服务与蒸馏生成 | `ninfer_teacher_v40.err.log` |
 
 ## 两个常被引用的基线

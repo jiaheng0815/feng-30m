@@ -1,0 +1,228 @@
+[reset] EN pulse sent
+--- boot log (COM6 @ 115200) ---
+ESP-ROM:esp32s3-20210327
+
+Build:Mar 27 2021
+
+rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)
+
+SPIWP:0xee
+
+Octal Flash Mode Enabled
+
+For OPI Flash, Use Default Flash Boot Mode
+
+mode:SLOW_RD, clock div:1
+
+load:0x3fce2820,len:0x13fc
+
+load:0x403c8700,len:0xe90
+
+load:0x403cb700,len:0x2f90
+
+entry 0x403c8918
+
+I (32) boot: ESP-IDF 6.1.1 2nd stage bootloader
+
+I (32) boot: compile time Dec 13 2026 09:42:04
+
+I (33) boot: chip revision: v0.2
+
+I (33) boot.esp32s3: Boot SPI Speed : 80MHz
+
+I (36) boot.esp32s3: SPI Mode       : SLOW READ
+
+I (40) boot.esp32s3: SPI Flash Size : 32MB
+
+I (44) boot: Partition Table:
+
+I (47) boot: ## Label            Usage          Type ST Offset   Length
+
+I (53) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+
+I (60) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+
+I (66) boot:  2 factory          factory app      00 00 00010000 00100000
+
+I (73) boot:  3 model            Unknown data     01 40 00110000 00ef0000
+
+I (79) boot:  4 tokdata          Unknown data     01 41 01000000 00080000
+
+I (86) esp_image: segment 0: paddr=00010020 vaddr=3c030020 size=0d594h ( 54676) map
+
+I (107) esp_image: segment 1: paddr=0001d5bc vaddr=3fc98500 size=02a5ch ( 10844) load
+
+I (110) esp_image: segment 2: paddr=00020020 vaddr=42000020 size=25d50h (154960) map
+
+I (149) esp_image: segment 3: paddr=00045d78 vaddr=3fc9af5c size=00f7ch (  3964) load
+
+I (156) esp_image: segment 4: paddr=00046cfc vaddr=40378000 size=104a4h ( 66724) load
+
+I (175) esp_image: segment 5: paddr=000571a8 vaddr=50000000 size=00024h (    36) load
+
+I (188) boot: Loaded app from partition at offset 0x10000
+
+I (194) MSPI Timing: Enter flash timing tuning
+
+I (194) MSPI Timing: [fp] A: low-speed entered
+
+I (194) MSPI Timing: [fp] B: ref data read
+
+I (195) MSPI Timing: [fp] C: flash_init_mspi begin
+
+I (199) MSPI Timing: [fp] D: flash_init_mspi done
+
+I (204) MSPI Timing: [fp] E: sweep begin (flash, n=14)
+
+I (209) MSPI Timing: [fp] F: sweep done
+
+I (212) MSPI Timing: [fp] G: select begin (consec=2 end=2)
+
+W MSPI Timing: [feng] skip PLL freq scan (IDF 6.1.1 I2C hang), best point = index 1
+
+I (225) MSPI Timing: [fp] H: select done
+
+I (228) MSPI Timing: [fp] I: flash tuning done
+
+I (233) octal_psram: vendor id    : 0x0d (AP)
+
+I (237) octal_psram: dev id       : 0x03 (generation 4)
+
+I (242) octal_psram: density      : 0x05 (128 Mbit)
+
+I (246) octal_psram: good-die     : 0x01 (Pass)
+
+I (250) octal_psram: Latency      : 0x01 (Fixed)
+
+I (255) octal_psram: VCC          : 0x00 (1.8V)
+
+I (259) octal_psram: SRF          : 0x01 (Fast Refresh)
+
+I (264) octal_psram: BurstType    : 0x01 (Hybrid Wrap)
+
+I (269) octal_psram: BurstLen     : 0x01 (32 Byte)
+
+I (273) octal_psram: Readlatency  : 0x02 (10 cycles@Fixed)
+
+I (279) octal_psram: DriveStrength: 0x00 (1/1)
+
+I (283) MSPI Timing: Enter psram timing tuning
+
+I (287) MSPI Timing: [fp] E: sweep begin (psram, n=14)
+
+I (292) MSPI Timing: [fp] F: sweep done
+
+I (295) MSPI Timing: [fp] G: select begin (consec=3 end=4)
+
+W MSPI Timing: [feng] skip PLL freq scan (IDF 6.1.1 I2C hang), best point = index 2
+
+I (308) MSPI Timing: [fp] H: select done
+
+I (312) MSPI Timing: [fp] Q: psram tuning done
+
+I (316) esp_psram: Found 16MB PSRAM device
+
+I (319) esp_psram: Speed: 120MHz
+
+I (325) mmu_psram: Read only data copied and mapped to SPIRAM
+
+I (338) mmu_psram: Instructions copied and mapped to SPIRAM
+
+I (338) cpu_start: Multicore app
+
+I (741) esp_psram: SPI SRAM memory test OK
+
+I (750) cpu_start: GPIO 44 and 43 are used as console UART I/O pins
+
+I (750) cpu_start: Pro cpu start user code
+
+I (750) cpu_start: cpu freq: 240000000 Hz
+
+I (752) app_init: Application information:
+
+I (756) app_init: Project name:     feng_30m
+
+I (760) app_init: App version:      v4.0-12-g11bbbc1-dirty
+
+I (765) app_init: Compile time:     Dec 13 2026 09:41:52
+
+I (770) app_init: ELF file SHA256:  b489eca3f...
+
+I (774) app_init: ESP-IDF:          6.1.1
+
+I (778) efuse_init: Min chip rev:     v0.0
+
+I (782) efuse_init: Max chip rev:     v0.99 
+
+I (786) efuse_init: Chip rev:         v0.2
+
+I (790) heap_init: Initializing. RAM available for dynamic allocation:
+
+I (796) heap_init: At 3FCB6040 len 000336D0 (205 KiB): RAM
+
+I (801) heap_init: At 3FCE9710 len 00005724 (21 KiB): RAM
+
+I (806) heap_init: At 600FE000 len 00001FE8 (7 KiB): RTCRAM
+
+I (812) esp_psram: Adding pool of 16128K of PSRAM memory to heap allocator
+
+I (818) esp_psram: Adding pool of 10K of PSRAM memory gap generated due to end address alignment of drom to the heap allocator
+
+I (830) spi_flash: detected chip: mxic (opi)
+
+I (833) spi_flash: flash io: opi_dtr
+
+I (837) sleep_gpio: Configure to isolate all GPIO pins in sleep state
+
+I (843) sleep_gpio: Enable automatic switching of GPIO sleep configuration
+
+I (850) main_task: Started on CPU0
+
+I (853) esp_psram: Reserving pool of 32K of internal memory for DMA/internal allocations
+
+I (861) main_task: Calling app_main()
+
+I (864) feng: [mem] app_main    internal  209623 B | psram 16522940 B (largest int 147456)
+
+I (872) feng: [mem] uart        internal  209495 B | psram 16517460 B (largest int 147456)
+I (872) feng: feng-30m on ESP32-S3 (2 cores), flash 32MB / PSRAM 16MB
+I (879) feng: model mapped at 0x3d000000 (15296 KB)
+I (880) feng: [mem] mmap        internal  207339 B | psram 16517460 B (largest int 147456)
+I (1024) feng: mmap stream read: 15296 KB in 144 ms -> 108.3 MB/s (checksum 33240203)
+I (1027) feng: [mem] model       internal  207119 B | psram 16517460 B (largest int 147456)
+I (1027) feng: model: 11 layers, hidden 448, 7 heads x 64, ffn 896, vocab 16384, rope 1000000
+I (2147) feng: tokenizer: vocab 16384, merges 16124
+I (2147) feng: [mem] tokenizer   internal  207119 B | psram 15947572 B (largest int 147456)
+I (2147) feng: tokenizer self-test: 1 ids -> 5331 
+I (2147) feng: tokenizer decode round-trip ok=1 (6 bytes)
+I (2148) feng: KV cache: q2/block8, ctx 2048, 9.62 MB
+I (2148) feng: PSRAM free after setup: 5503 KB
+I (2148) feng: [mem] kv/ws       internal  198079 B | psram  5635844 B (largest int 147456)
+I (2148) feng_smp: heap before workers: internal 198079 B (largest 147456), psram 5635844 B
+I (2149) feng_smp: GEMV workers up on core 0 + core 1
+I (2395) feng_smp: par n_out=896: part0 core0 rows[0,448) 6115us | part1 core1 rows[448,896) 6117us
+I (2401) feng_smp: par n_out=896: part0 core0 rows[0,448) 6103us | part1 core1 rows[448,896) 6105us
+I (2407) feng_smp: par n_out=896: part0 core0 rows[0,448) 6129us | part1 core1 rows[448,896) 6111us
+I (2512) feng: gemv 896x448: 1-core 12008 us (18 MB/s) | 2-core 6158 us (35 MB/s) | speedup 1.95x
+
+=== feng-30m on ESP32-S3 (serial chat) ===
+one sentence per line; the reply streams between << and >>END
+多轮对话：自动保留上下文（2048 token），满了自动开新对话
+工具：算式（59+1）、现在几点、随机数、记忆（我叫X/我最喜欢Y…）都由板内 tool 直接回答
+commands: \utf8  \reset  \stream N  \help
+FENG_READY
+you> [时间] 板端对时 成功（来源：网络(NTP)）
+
+>>> 发送: 用三句话描述春天。
+--- 模型输出（流式）---
+用三句话描述春天。
+I (4146) feng: in: 用三句话描述春天。 (14 prompt tokens, ctx 0 -> 14/2048)
+I (4147) feng: prefill 14 tokens ...
+I (9361) feng: prefill done
+<< 春天是时常绿意盎然的季节，它从窗台上轻轻吹，慢慢地向下走去。
+>>END (ctx 42/2048, 2.05 tok/s)
+I (22817) feng: prompt 14 | gen 26 | prefill 5214 ms | decode 12690 ms | 2.05 tok/s (488 ms/token)
+you> 
+--- 结果: 成功收到完整回复 ---
+回复内容: 春天是时常绿意盎然的季节，它从窗台上轻轻吹，慢慢地向下走去。
+回复字数: 30

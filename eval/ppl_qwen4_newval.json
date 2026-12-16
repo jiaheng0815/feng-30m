@@ -1,0 +1,11 @@
+{
+ "model": "v4\\patch_qwen4",
+ "data": "data\\v4_val.jsonl",
+ "samples": 633,
+ "assistant_tokens": 83876,
+ "all_tokens": 106507,
+ "nll_assistant": 359888.4166129753,
+ "nll_all": 470860.94200897217,
+ "ppl_assistant": 73.01901099340203,
+ "ppl_all": 83.17434311820551
+}

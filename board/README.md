@@ -18,7 +18,7 @@ tools/           export_model.py（HF → model.bin/tokenizer.bin）、gen_gbk_t
 partitions.csv   model 0x110000/0xEF0000、tokdata 0x1000000/0x80000
 ```
 
-推理核心与 PC/手机共用，位于仓库根：
+推理核心与离线验证 PC 共用，位于仓库根：
 
 ```
 core/           严格 C23（零堆、零全局构造）

@@ -6,10 +6,10 @@
 
 用大模型当教师，**从零训练一个 ~30M 参数的中文对话模型**，量化到 Q4 后在 **ESP32-S3（32MB flash / 16MB PSRAM）上离线跑**。
 
-- 学生架构（v2/v3 现行）：Qwen3 结构，**11 层 / hidden 448 / 7 头 MHA（7 KV 头）/ head_dim 64 / FFN 896 / 16k 词表 / tied embedding**，29.43M 参数，`rope_theta=1e6`，v3 原生支持 32768 上下文。
+- 学生架构（v2/v3/v4/v5 现行；v5.0 沿用同一架构）：Qwen3 结构，**11 层 / hidden 448 / 7 头 MHA（7 KV 头）/ head_dim 64 / FFN 896 / 16k 词表 / tied embedding**，29.43M 参数，`rope_theta=1e6`，v3 起原生支持 32768 上下文。
 - 身份自述（v3.2 起，必须保持）：**「我是 feng，一个由个人开发者 jiaheng 独立开发训练的 AI」**；
   模型不得自称 Qwen/ChatGPT，也不得说自己是"微调"（训练数据来自教师蒸馏，模型本身从零训练）。
-- **教师谱系**：**v1** 用 **Qwen 3.5 0.8B 微调版**（feng-0.8b，bf16）生成的数据训练；**v2 / v3** 用 **bonsai2-27b（27B）**训练。
+- **教师谱系**：**v1** 用 **Qwen 3.5 0.8B 微调版**（feng-0.8b，bf16）生成的数据训练；**v2 / v3** 用 **bonsai2-27b（27B）**训练；**2026-12-14 起重生成**用本地 **Qwen4-35B-A3B-Uncensored**（64 路并发；首轮 `/v1/models` 自报每槽 4096，23:04 服务重启后自报 262144；最终 31,245 收 / 5,671 拒）。单独用 Qwen4 重训未超过 v4.0（负结果），但 **v5.0 采用了 Qwen4 数据路线**：旧教师 34,143 + Qwen4 31,245 的 50/50 混合 → soup 的 0.25 分量 → 检索回放 → MLP 差量 → `v5/5.0`，其中 12% embedding 再混进 5.0-embed（见 `docs/CHANGELOG.md` v5.0 节）。
 - 版本演进：v1（8 层 / 32k 词表，只能对话，无法上板）→ v2（16k 词表 + 1.5B token 预训练 + 27B 教师 SFT，首次上板）
   → v3（渐进长上下文 + 合成检索 SFT）→ v3.5（修多轮复读）→ v3.6（日常对话大补丁）
   → v3.7（KV-QAT + q2 KV block8，板端 2048 上下文）→ v3.8（上下文专项升级）
@@ -19,12 +19,16 @@
   → v3.17 = 引擎/固件记忆 tool（可枚举问答确定性回答，权重未变）→ **v3.19 = 定向教师数据修"模板串台"
   （PC `v4/base`、板端导出 `model_export_v3_19b6`；当时发布，现为 PC 4.0 起点）**
   → v3.20 = 引擎序列数数 tool + 统一采样器 + 体积/性能优化（固件 304,192 B）
-  → **v4.0 = 引擎全面升级（当前）：推理核心迁到严格 C23（板端与 PC 共用同一份源码，
-  PC 驱动仍 C++23、CUDA 独立），新增手机端 `phone/` 与编辑器代码提示；
-  固件 282,544 B（含记忆 NVS 持久化）、板端 2.33 tok/s**
-  → **4.0-embed = 手机/ESP32 发布权重（测试版 `4.0-20261018H`）**。
+  → **v4.0 = 引擎全面升级**：推理核心迁到严格 C23（板端与离线验证共用同一份源码，
+  PC 驱动仍 C++23、CUDA 独立），新增编辑器代码提示；
+  固件 291,312 B（含记忆 NVS 持久化）、板端 2.05–2.08 tok/s（decode-only，2026-12-14 复测）
+  → **v5.0 = 当前正式发布（2026-12-16）**：ESP32 权重 **5.0-embed**
+  （`board/model_export_5.0-embed/`，源 `v4/hybrid_B_embv5m12`）+ **v5.0 引擎**
+  （严格 C23、四个 tool、固件 **291,312 B**）+ PC 发布权重 **`v5/5.0`**（= `v4/mlp_a1.5`）。
+  上一版 **4.0-embed**（测试版 `4.0-20261018H`）退为历史/对照基线。手机端与 PC 发布目标已移除：
+  手机端目录已删除，`pc/` 仅保留作离线验证工具。
   - **记忆持久化（2026-10-18）**：`feng_mem_export/import` 把记忆导出为文本；
-    板端存 NVS（`nvs_flash`，key `mem`），手机端存模型目录的 `mem.txt`；
+    板端存 NVS（`nvs_flash`，key `mem`）；
     `\reset` / `\mem clear` / 上下文写满会清空并擦除副本。板端实测跨重启
     「我叫小明，请记住。」后问「我叫什么名字？」仍答「你叫小明。」，`\reset` 后不再命中。
     PC `pc_chat` 仍只在 RAM。板端记忆 24/24、tool 13/13 复测通过。
@@ -45,11 +49,33 @@
     针检索 103/128（32k 20/32，token 精确口径）、拒答 64/64 —— 修名字**没有伤到别处**。
     教训：补丁的强度和样本量要一起降（第一次 10 epoch / lr 1e-5 把留出第一套打掉 2 题）。
   - **检索数据的负样本必须带诱饵、与评估口径同分布**，否则拒答学不会（实测 4/64 vs 64/64）。
+  - **2026-12-16 Qwen4 教师重生成重训（负结果，不采用）**：重生成最终 31,245 收 / 5,671 拒
+    （36,916 全覆盖，审计 PASS，人工排除 26 条）；新 SFT 集 35,612 条 / 633 val，重训
+    `v4/sft_qwen4`（3 epoch / 2,226 步 / 22.6 min）→ `v4/retr_qwen4` → `v4/patch_qwen4`。
+    对比旧 PC 4.0（`v4/patch_name_e5_lr5e-6`）：h1 18/30 持平、h2 16→14、探针 40/42 持平、
+    scope 10→9/10、身份 12/12 持平、heldout200 92→86、长文 103→96/128（32k 20→16；拒答 64/64 持平）、
+    旧 val PPL 51.20→57.85（新 val 73.02 不可与旧值直接比）。**各口径未进步，不替换发布
+    `v4/patch_name_e5_lr5e-6` 与 `board/model_export_4.0-embed`；数据文件已切到新集
+    （`data/v4_sft.jsonl` / `v4_val.jsonl`），旧集备份 `data/*.oldteacher_20261017.jsonl`。**
+    证据 `eval/*_qwen4.json`、`v4/sft_qwen4/summary.json`、`logs/v4_{sft,retr,patch}_qwen4.log`。
+  - **2026-12-16 后续调优 → 成为 v5.0 发布权重**：从 A=`v4/soup_old75_mix25`
+    （旧 4.0×0.75 + 新 mix 候选×0.25，总分 290）出发，B=对 A 做标准检索回放 2 epoch
+    （长文 103、heldout 85，总 284）。只沿 MLP 做差量缩放 **`v4/mlp_a1.5` = A + 1.5×(B−A)**
+    （只改 `.mlp.`；无需再训练）→ h1 18/30、h2 16/30、探针 40/42、范围 10/10、身份 12/12、
+    heldout200 **94/200**、长文 **106/128（4k/8k/16k/32k = 28/31/27/20）**、拒答 64/64；
+    旧 val PPL **50.766**（旧 51.199）、新 val PPL **79.289**（旧 82.546）；七项合计 **296**
+    vs 旧 291（+5）。**（当时阶段结论：“只作离线资产、不替换发布”；该结论已被 v5.0 发布推翻）**
+    v5.0 中 `v4/mlp_a1.5` 复制为 PC 发布权重 **`v5/5.0`**，并与 `v4/4.0-20261018B/ctx32768/final`
+    做 embedding 混合（0.88 × `v4/base_v319b6_deq` + 0.12 × `v4/mlp_a1.5`）→ `v4/hybrid_B_embv5m12`
+    → 导出 **5.0-embed** 上板。失败尝试：
+    soup 各配比最高 290；对 A 的 retr / 1 epoch / 中间 checkpoint / A↔B 插值 / B 后旧 SFT
+    恢复均未超过 A。证据 `eval/longctx32_mlp_a1.5.json`、`eval/mlp_a1.5_*.json`、
+    `logs/tuning_results.txt`、`docs/CHANGELOG.md` 2026-12-16 节与顶部 v5.0 节。
   - **32k KV-QAT 试训（2026-10-18）是负结果，不采用**：从 `v4/patch_name_e5_lr5e-6`
     做 KV-only QAT（6.55M token / 1 epoch / retr-lr 3e-6），4k/8k/16k 28/31/29（略升），
     **32k 14/32（基线 20/32）**，总 102/128；短行为不变。32k 只有 80 个唯一窗口，
     是过拟合。证据 `eval/longctx32_qat32k.json`。**不要再直接加 epoch**；先扩 32k
-    唯一窗口到 256–512，或先解决手机 prefill（4k 107s、32k 约 2h）。
+    唯一窗口到 256–512。
   - **4.0-20261018A（后训练实验，不发布）**：`board/model_export_v3_19b6` 反量化成 HF
     （`tools/dequant_model_bin.py`）后，从 34,143 条教师数据抽 1 万条 + 身份/日常补丁
     （15,164 条）做全参 SFT 1 epoch / lr 1e-5。留出 **19/30 + 16/30**、探针 41/42、
@@ -76,20 +102,22 @@
     下次方向：去掉 `--retr`（板端 MAX_CTX=2048，4096/8192 的长文 QAT 用不上，
     而那段 lr 1e-5 / gnorm 40 的更新对短任务伤害最大）、或只训末 N 层。
     详见 `docs/CHANGELOG.md` §4f。
-  - **发布口径**：PC 权重 = **4.0**（`v4/patch_name_e5_lr5e-6`），
-    手机 / ESP32 权重 = **4.0-embed**（导出 `board/model_export_4.0-embed`），
-    引擎两边都是 v4.0。**这几个版本号不要混着写。**
-  - **4.0-embed（2026-10-18 发布，手机/ESP32 权重）**：测试版 `4.0-20261018H`
+  - **发布口径（当前 = v5.0，2026-12-16）**：ESP32 发布权重 = **5.0-embed**（导出
+    `board/model_export_5.0-embed`，源 `v4/hybrid_B_embv5m12`），引擎 = **v5.0**（严格 C23、
+    四个 tool），PC 发布权重 = **`v5/5.0`**（= `v4/mlp_a1.5` 的发布副本）。上一版
+    `board/model_export_4.0-embed` 与 PC `v4/patch_name_e5_lr5e-6` 退为历史/对照基线；
+    **这几个版本号不要混着写。**
+  - **4.0-embed（2026-10-18 发布，上一版 ESP32 权重；现为历史基线）**：测试版 `4.0-20261018H`
     = 4.0B 的全部 attention/FFN + v3.19-embed 的 tied embedding/lm_head。
     Q4 32 题 **27/27 + 4/4**、PPL **102.99**（v3.19-embed 107.49）、留出 200 **85**
     （v3.19 83）、长文 **108/128**、板端 tool 13/13、记忆 24/24、多轮 10/10。
-    这是“同硬件、同尺寸”的发布权重；PC 权重仍是 v4.0，两者不要混写。
-  - **模型命名规则（2026-10-18 起）**：
+    这是 v4.0 的 ESP32 发布权重；v5.0 起退为历史/对照基线。
+  - **模型命名规则（2026-10-18 起；v5.0 更新）**：
     - **测试版本**：`x.y-yyyymmddC`，`C` 表示当天第几个小版本，按 **A–Z** 顺序
       （如 `4.0-20261018A`、`4.0-20261018H`）；
-    - **PC 发布版本**：`x.y`（当前 `4.0`）；
-    - **手机 / ESP32 发布版本**：`x.y-embed`（当前 `4.0-embed`）。
-    发布目录：PC 权重在 `v4/<发布名>`，板端导出在 `board/model_export_<发布名>`。
+    - **ESP32 发布版本**：`x.y-embed`（当前 `5.0-embed`；上一版 `4.0-embed`）；
+    - **PC 发布版本**：`v5/<版本名>`（当前 `v5/5.0`）；PC 离线验证/训练资产保留 `v4/<版本名>`、`v5/<版本名>`。
+    发布目录：板端导出在 `board/model_export_<发布名>`，PC 发布权重在 `v5/<版本名>`。
   （标准基准在 v4.0 收窄到 SciQ / PIQA 两项；其余七项大多贴随机线，其中 BoolQ/OpenBookQA/ARC-C 显著低于随机线，是偏置信号而非“无信号”。SciQ prompt 含 support 证据段，是开卷口径。）
 - v3.19 现状（**历史；PC 4.0 的训练起点，板端上一版**）：
   - PC 权重（已收进 `v4/base/`，也是 4.0 的 SFT 起点）：从 `archive/v3_14/pc2` 出发，用 440 条定向教师数据（常识/列举/情绪/寒暄/推理/身份六类，
@@ -163,10 +191,11 @@
 - v3.11（板端上一版，`archive/v3_11/pol8/`）：q2 矩阵 27/27+4/4、算术子集 21/21、板端 30/30、1.81 tok/s；
   关键技巧是 **Q4 权重/q2 KV 双 QAT**（`v3_7_kv_qat.py --wqat`），量化抗性对权重回插极敏感
   （掺 20% v3.9 权重就掉到 25/27），PC 32k 弱。
-- **PC 用 v4.0 权重（`v4/patch_name_e5_lr5e-6`）；手机 / ESP32 用 4.0-embed
-  （导出在 `board/model_export_4.0-embed/`）；两边同一套 v4.0 / 严格 C23 引擎与固件**
-  （q2/2048 固件 **282,544 B**、板端 2.33 tok/s；见 `docs/CHANGELOG.md` 4.0-embed 节与
-  `docs/esp32-firmware.md`）。
+- **v5.0 当前发布：ESP32 发布权重 = 5.0-embed（导出在 `board/model_export_5.0-embed/`）；
+  PC 发布权重 = `v5/5.0`（= `v4/mlp_a1.5`）；共用一套 v5.0 / 严格 C23 引擎**
+  （q2/2048 固件 **291,312 B**；板端实机 tool 13/13、memory 24/24、multi 10/10、decode 2.05–2.08 tok/s
+  （ctx 19–42）；详见 `docs/CHANGELOG.md` 顶部 v5.0 节；上一版 4.0-embed 见 `docs/CHANGELOG.md`
+  4.0-embed 节与 `docs/esp32-firmware.md`）。
 - **标准基准（英文，0-shot）**：**只有 SciQ 71.00/73.80 与 PIQA 53.37**。
   ARC/HellaSwag/OpenBookQA/Winogrande/BoolQ/SciCloze 六项曾跑过，但在这个 30M 中文模型上
   全部贴随机线（BoolQ 37.8% 甚至低于二选一随机，只有 yes/no 偏置），**测不出能力差异**，
@@ -187,14 +216,14 @@
 | Python 解释器（torch 2.13.0+cu132，CUDA 可用） | 默认当前解释器 `sys.executable`，可用 `FENG_PY` 覆盖 |
 | llama.cpp（GGUF 转换 / 量化 / benchmark） | `FENG_LLAMA_DIR` |
 | ESP-IDF / esptool / g++ | `flash.ps1 -EspIdfPath -EspToolPy` 或环境变量 `IDF_PATH`/`ESPTOOL_PY`/`FENG_GXX` |
-| 串口 | **COM20 = CH343，COM19 = 芯片原生 USB-JTAG**，115200 对话 / 921600 烧录 |
+| 串口 | **本机实测为 COM6**（v5.0 的烧录与 tool / memory / multi / speed 实测都在 COM6）；**COM20 = CH343、COM19 = 芯片原生 USB-JTAG 是旧机器记录**。115200 对话 / 921600 烧录 |
 
 机器相关的实际路径一律写在 `scripts/local_paths.json`（已 gitignore，**不要提交**；新机器复制
 `scripts/local_paths.example.json` 填写）。文档和代码里都不出现盘符。
 
 本目录是 git 仓库，远端 `origin = https://github.com/jiaheng0815/feng-30m`（公开仓库）。发布约定：
 **主仓库只放代码与文档**——数据集（`data/`、`v2/data/`）与权重/二进制（`*.safetensors`、`*.gguf`、`*.npy`、`*.bin` 等）
- 都由 `.gitignore` 排除，随 Release 发布（PC `feng-30m-v4.0-release.zip`、板端 `feng-30m-v4.0-embed-release.zip`）；
+ 都由 `.gitignore` 排除，随 Release 发布（v5.0 四包：`feng-30m-v5.0-release.zip`、`feng-30m-v5.0-engine.zip`、`feng-30m-v5.0-embed-release.zip`、`feng-30m-v5.0-embed-firmware.zip`）；
 **v3.14 起不再发行 GGUF**（llama.cpp 没有 tool，见 CHANGELOG v3.14）。
 代码与权重均为 **Apache-2.0**（`LICENSE`）。
 开源数据集只含**教师蒸馏数据**（提示词与教师输出）；本地脚本生成的多轮/补丁/运算数据不入 Release 包。
@@ -202,6 +231,8 @@
 
 改动发布物时记得同步：`docs/USAGE.md`（下载/推理/烧录说明）、Release 包内 `weights/`、`datasets/` 的清单，
 以及 GGUF 的 chat template（用 `$FENG_LLAMA_DIR\gguf-py\gguf\scripts\gguf_new_metadata.py --chat-template-file` 写入）。
+
+**离线最小备份（2026-12-16）**：离线盘 backup/feng-30m-v5.0/feng-5.0-release-20261216.tar.gz（14 个条目 = 12 文件 + 2 目录：`board/model_export_5.0-embed/` 5 文件、`v5/5.0/` 6 文件、`weights/manifest.json` 1 文件；122,826,069 B，sha256 5EF959BF9B107BE537581C3C19E30C751841455EF082E7634DABE44D7DEB0C92）。
 
 ## 3. 目录地图
 
@@ -215,15 +246,15 @@
 | `README_CN.md` | 仓库首页中文版，与 `README.md` 内容一一对应 |
 | `AGENTS.md` | 本文件：工作约定、硬性约束、命令速查 |
 | `docs/` | **全部说明文档**（索引见 `docs/README.md`）：`USAGE.md`（跑起来）、`CHANGELOG.md`（版本演进，失败尝试也保留）、`COMPARISON.md`（四代横向对比）、`DELIVERY.md`（交付与验收口径）、`esp32-firmware.md`（固件工程） |
-| `v4/` | **唯一的模型线**。`v4/base/` = 4.0 SFT 起点（HF 格式：`model.safetensors` + `config.json` + 自带 `tokenizer.json`/`tokenizer_config.json`/`chat_template.jinja`，来自 v3.19 pc4 的 Release）。训练输出按阶段建子目录（`v4/sft/`、`v4/qat/`…），产物结构与 v2/v3 时代一致：`<阶段>/final/` + `summary.json` + `train_log.jsonl` |
-| `data/` | 提示词池 / 教师蒸馏数据 / 公开语料（**不入库**，`.gitignore` 排除）。v4.0 重建：5 个公开语料从 HF 拉取，提示词池由 `scripts/v4_build_prompts.py` 生成，教师输出由 `scripts/v4_teacher_gen.py` 写入 |
+| `v4/` | **训练/实验模型线**（v4.0 与 v5.0 的训练产物都在这里）。`v4/base/` = 4.0 SFT 起点（HF 格式：`model.safetensors` + `config.json` + 自带 `tokenizer.json`/`tokenizer_config.json`/`chat_template.jinja`，来自 v3.19 pc4 的 Release）。训练输出按阶段建子目录（`v4/sft/`、`v4/qat/`…），产物结构与 v2/v3 时代一致：`<阶段>/final/` + `summary.json` + `train_log.jsonl`；v5.0 的 PC 权重 `v4/mlp_a1.5`、板端源 `v4/hybrid_B_embv5m12` 也在 `v4/` |
+| `v5/` | **当前 PC 发布权重**：`v5/5.0/`（= `v4/mlp_a1.5` 的发布副本，fp32 `model.safetensors` 117,730,056 B）；模型卡 `v5/MODEL_CARD.md` |
+| `data/` | 提示词池 / 教师蒸馏数据 / 公开语料（**不入库**，`.gitignore` 排除）。v4.0 重建：5 个公开语料从 HF 拉取，提示词池由 `scripts/v4_build_prompts.py` 生成，教师输出由 `scripts/v4_teacher_gen.py` 写入。v5.0：旧教师 `data/v4_teacher.jsonl`（34,143 条）+ Qwen4 `data/qwen4_teacher.jsonl`（31,245 收；`data/qwen4_rejects.jsonl` 5,671 拒）的 50/50 混合 `data/mix_oldnew_sft.jsonl`（73,910 条） |
 | `scripts/` | 全部数据构建 / 训练 / 评测 / 导出脚本（含 `scripts/paths.py` 路径解析、`scripts/bench_standard.py` 基准入口） |
 | `eval/` | 评测结果 JSON（范围 / 针检索 / 记忆 / 留出 / `lm_eval_*.json` 标准基准）；`eval/README.md` 记录命名约定 |
 | `logs/` | 所有构建 / 训练 / 烧录 / 板上测试日志；`board_baseline_lut.txt` 是板上精度基线 |
-| `core/` | **共享 C23 推理核心**（严格 C23、零堆、零全局构造）：`feng_llm` / `feng_quant` / `feng_model` / `feng_smp` / `feng_sample` / `feng_tokenizer` + 四个 tool（`feng_calc` / `feng_tools` / `feng_memory`）。**board / pc / phone 编的是同一份源码**，改这里三家全变 |
-| `board/` | ESP32-S3 固件工程：`main/`（IDF 组件，放 `main.c`、彩蛋 `feng_bonus`、GBK 表、PIE/bench）、`partitions.csv`、`sdkconfig*`、`flash.ps1`、`tools/export_model.py`、`model_export_4.0-embed/`（当前板端权重）。工程说明见 `docs/esp32-firmware.md` |
-| `pc/` | PC 驱动与验收套件（**C++23**）：`pc_chat` / `pc_kv_suite` / `pc_mt_suite` / `pc_check` / 各 tool 单测，GPU 后端 `feng_cuda.cu`，构建脚本 `build_pc_chat.ps1` / `build_pc_cuda.ps1` |
-| `phone/` | 手机端（Termux CLI + Android APK）。**引擎编 `core/` 同一份源码**（`-DFENG_PHONE=1`），`phone/engine/` 只放手机独有的 `feng_phone.c/h`、`feng_neon.c/h`；详见 `phone/README.md` |
+| `core/` | **共享 C23 推理核心**（严格 C23、零堆、零全局构造）：`feng_llm` / `feng_quant` / `feng_model` / `feng_smp` / `feng_sample` / `feng_tokenizer` + 四个 tool（`feng_calc` / `feng_tools` / `feng_memory`）。**board 与 pc 离线验证编的是同一份源码**，改这里两端全变 |
+| `board/` | ESP32-S3 固件工程：`main/`（IDF 组件，放 `main.c`、彩蛋 `feng_bonus`、GBK 表、PIE/bench）、`partitions.csv`、`sdkconfig*`、`flash.ps1`、`tools/export_model.py`、`model_export_5.0-embed/`（当前板端权重；上一版 `model_export_4.0-embed/`）。工程说明见 `docs/esp32-firmware.md` |
+| `pc/` | PC 离线验证驱动与验收套件（**C++23**，不随发布作为部署平台）：`pc_chat` / `pc_kv_suite` / `pc_mt_suite` / `pc_check` / 各 tool 单测，GPU 后端 `feng_cuda.cu`，构建脚本 `build_pc_chat.ps1` / `build_pc_cuda.ps1` |
 | `tools/check_md.py`、`tools/check_docs.py` | 文档自检：前者查围栏/路径/过时表述，后者把**全部 md 的关键数字与实际产物对齐**（参数量、固件体积、各版评测分数、检索 loss） |
 | `tools/gen_compile_commands.py` | 生成仓库根的 `compile_commands.json`（编辑器代码提示数据），见「编辑器配置与代码提示」一节 |
 | `tools/bench_teacher_real.py` | 用**真实提示词**测教师服务吞吐（4 线程 / max_tokens 200，与生产同口径）。`scripts/bench_teacher_conc.py` 用的是 8 条五个字的短问题，测出来是纯 decode 上限（59.3 tok/s），**不能拿来跟生产日志里的 37.8 比** |
@@ -245,7 +276,7 @@
 
 | 层 | 文件 | 语言 | 说明 |
 |---|---|---|---|
-| 推理核心 | `board/main/*.c` `*.h` | **严格 C23** | 板端与 PC 共用同一份源码 |
+| 推理核心 | `core/*.c` `*.h` | **严格 C23** | 板端与 PC 共用同一份源码 |
 | PC 驱动 | `pc/*.cpp` | **C++23** | 套件/单测/基准，可用 `std::chrono`/`std::span` |
 | GPU 后端 | `pc/feng_cuda.cu` | **C++**（nvcc 无 C 模式） | 与 C 核心用 `extern "C"` 对接 |
 
@@ -277,15 +308,15 @@ g++ -std=c++23 -O2 pc/pc_kv_suite.cpp feng_llm.o -Icore -lm       # 驱动 + 链
    单独的 `/std:c++23`，c++latest 就是）；两个 `/std:` **不能同时给**（D8016）。
    MinGW 为备用路径（`-MinGW`，`FENG_GXX`/`FENG_GCC` 覆盖位置）。
    CUDA 版 `build_pc_cuda.ps1`（MSVC + nvcc，nvcc 侧仍 `-std=c++20`）。
-   固件由 ESP-IDF v5.5.5（xtensa g++ 14.2）编译，`main/CMakeLists.txt` 显式给
+   固件由 ESP-IDF v6.1.1（xtensa g++ 15.2）编译，`main/CMakeLists.txt` 显式给
    `-std=gnu23`（target 级，排在 IDF 追加的 `-std=gnu17` 之后）+ `main.c` 里
    `_Static_assert(__STDC_VERSION__ >= 202000L)` 兜底。**为什么不是严格 `-std=c23`**：
    IDF 自己的 xtensa 头（`xt_utils.h` / `xt_instr_macros.h`）用 GNU `asm`，严格模式
-   实测报 `'asm' undeclared`；`core/*.c` 仍按严格 C23 书写，PC/手机侧就是 `-std=c23`
+   实测报 `'asm' undeclared`；`core/*.c` 仍按严格 C23 书写，PC 离线验证侧就是 `-std=c23`
    编译的（CI 覆盖），"严格 C23" 说的是源码口径。另外**不能**再带
    `-fno-exceptions -fno-rtti -fno-threadsafe-statics`（gcc 对 C 文件报错，且会误命中 `.S`）。
 
-6.5 **fp16 权重 / fp16 KV（手机端与 PC 端专用）**：`FENG_FP16_WEIGHTS` 默认 **0**，
+6.5 **fp16 权重 / fp16 KV（仅 PC 离线验证用）**：`FENG_FP16_WEIGHTS` 默认 **0**，
    板端永远保持 0——关掉时 `feng_layer_t` 的 `mat_dtype` 字段与加载期校验全部不参与编译，
    预处理输出与改造前**逐字节相同**（改这里之后必须重新验证这一点，见下）。
    - 权重格式来自模型文件的目录项，前向用 `FENG_LAYER_DTYPE(L)`；**不要再硬编码 `FENG_DT_Q4`**。
@@ -293,15 +324,14 @@ g++ -std=c++23 -O2 pc/pc_kv_suite.cpp feng_llm.o -Icore -lm       # 驱动 + 链
      `[layer][ctx][hidden]`。
    - 验证板端未受影响：`gcc -E -P -std=c23 -Icore -DFENG_KV_Q2=1 -DFENG_KV_Q2_BLOCK=8 core/feng_llm.c`
      与 `git show HEAD:core/feng_llm.c` 的预处理结果 `diff` 必须为空。
-   - 手机端构建脚本显式传 `-DFENG_FP16_WEIGHTS=1`（单一源码后 `core/feng.h` 默认是 0）；PC 在
-     `build_pc_chat.ps1` 的 `$cFlags`/`$cxxFlags` 里加 `-DFENG_FP16_WEIGHTS=1`
+   - PC 在 `build_pc_chat.ps1` 的 `$cFlags`/`$cxxFlags` 里加 `-DFENG_FP16_WEIGHTS=1`
      （核心与驱动必须一致，否则 `feng_layer_t` 大小不同 → ABI 错位）。
 
 7. **体积纪律（板端实测）**：禁止 `std::sort`（每套比较器实例化一份 introsort，实测 ~2.6KB）、
    `string_view::substr`（引用 `std::__throw_out_of_range_fmt`，拖进 libstdc++ 异常/字符串/
    pthread 运行时 ~5KB）；非热点模块（tokenizer/tool/model/gbk/main）用 `-Os`，热点
    （llm/quant/smp/sample）保持 `-O2`。改完对比固件体积：**不得超 C 版基线 307,392B
-   （q2/2048 配置）**，当前为 **282,544 B**（关掉彩蛋是 282,336 B）。
+   （q2/2048 配置）**，当前为 **291,312 B**（关掉彩蛋是 291,120 B）。
 8. **CUDA 后端（PC 可选，板端不含）**：`pc/feng_cuda.cu` + `build_pc_cuda.ps1`
    （MSVC + nvcc，`-fmad=false` 保证与 CPU 同运算顺序）；GEMV 权重常驻显存，其余算子在 CPU。
    **验收口径**：32 题矩阵须 27/27+4/4 且与 CPU 版**输出逐字一致**（`pc_kv_suite_cuda.exe`），
@@ -327,46 +357,16 @@ g++ -std=c++23 -O2 pc/pc_kv_suite.cpp feng_llm.o -Icore -lm       # 驱动 + 链
 - 明文用 XOR 混淆存着，**源码和二进制里都搜不到**（这样 `strings`/`grep` 也挖不出来）；
 - **不要列进 `\help`**，读 README 也无法直接知道触发方式（README 的小字只提到
   `nobonus` 编译选项，靠它当唯一线索）；
-- 关掉它的开关是 `-DFENG_NO_BONUS=ON`（那时连混淆数据都不进二进制，实测省 208 B）；
-- 它占 **208 B** 固件空间（282,544 vs 282,336），在体积纪律的预算内。
+- 关掉它的开关是 `-DFENG_NO_BONUS=ON`（那时连混淆数据都不进二进制，实测省 192 B）；
+- 它占 **192 B** 固件空间（291,312 vs 291,120），在体积纪律的预算内。
 
 **维护要求**：重写命令链、清理"未引用代码"、或做体积优化时，别把它当成冗余删掉；
 它跟 `\help` 里那些命令一样是有意的。改 `main.c` 的命令分支时留意最后那个 `else`。
 
-### 手机端（`phone/`）与板端编**同一份**源码 —— 不再有派生副本
+### 已移除的平台（2026-12）
 
-2026-10-23 之前 `phone/engine/` 是 `core/` 的手工拷贝（18 个文件、4909 行，
-`feng_llm.c` 分叉 458 行、`feng_smp.c` 246 行），同步靠人 `cp`，`check_drift.py`
-只能在漂移**之后**报警。这轮把它彻底删了：三端（板端 / PC / 手机）编同一份
-`core/*.c`，手机差异全部走 `-DFENG_PHONE=1` 的编译期分支：
-
-| 位置 | 手机端差异 |
-|---|---|
-| `core/feng_smp.c` | `#elif defined(FENG_PHONE)`：FreeRTOS 双核信号量 → pthread 线程池（4~8 核，按行切分，逐位一致） |
-| `core/feng_quant.c` | `#if FENG_PHONE_NEON`：Q4 sdot / fp16 NEON GEMV 的分发 |
-| `core/feng_llm.c` | `#if FENG_PHONE_NEON`：q2 注意力 K/V 的 NEON 内核；`FENG_ATTN_PARTS` 手机默认 4 |
-| `core/feng.h` | `#ifdef FENG_PHONE` 包含 `feng_phone.h`，`FENG_MAX_SCORES` 跟随 `FENG_PHONE_MAX_CTX` |
-| `phone/engine/` | **只剩 4 个手机独有文件**：`feng_phone.c/h`（mmap 加载、时间源、线程池、NEON 开关）、`feng_neon.c/h`（aarch64 内核） |
-
-构建脚本已经改成从 `$CORE` 取源文件（`-Icore -Iphone/engine -DFENG_PHONE=1
--DFENG_FP16_WEIGHTS=1`）。守卫脚本 `phone/tools/check_single_source.py` 会在
-`phone/engine/` 里又出现引擎副本时直接报错，CI 与 `check_all` 都跑它。
-
-**NEON int8 路径是近似的**：裸模型 `pc_mt_suite` 在 P30 Pro 上是 mem12 9/12、seq 9/10；
-`FENG_PHONE_NEON=0` 重编后回到 12/12、10/10。产品路径先过记忆 tool，不受影响；
-需要与板端逐字对拍时用 NEON 关。
-
-**手机 32k 是容量，不是可交互长文**：`FENG_PHONE_MAX_CTX` 默认已放到 32768
-（q2 KV 154MB；APK 默认 32k、失败回退 2048）。prefill 是 O(n²)：P30 Pro 上
-4064 token 预填从 **107 秒降到 58 秒**（q2 注意力按 head 切给 4 核；NEON 内核再摊一层）。
-8k 约 210 秒，外推 32k 仍约 **1 小时**。批量 GEMM 已实测证伪（见 CHANGELOG），
-再往上要动的是批量**注意力**。
-长文验收用 `phone_chat --ids-file`（预 tokenized，绕过 4KB prompt 缓冲和 O(n²) BPE），
-不要用普通输入喂长文。
-
-> Windows（MSYS2）上也能编手机引擎：`feng_phone.c` 有 `_WIN32` 分支，走"读进堆"
-> 回退（MSYS2 没有 `sys/mman.h`），pthread/信号量由 winpthreads 提供。
-> 目的就是让手机端能在开发机上直接编译与验证，不必绕 WSL。
+手机端支持及其 `FENG_PHONE` / `FENG_PHONE_NEON` 编译分支已从仓库删除；`pc/` 仅保留作离线验证工具，
+不再作为发布目标。当前发布平台只有 ESP32 板端。
 
 ### 编辑器配置（`.vscode/`）与代码提示
 
@@ -374,14 +374,12 @@ g++ -std=c++23 -O2 pc/pc_kv_suite.cpp feng_llm.o -Icore -lm       # 驱动 + 链
 （Python 解释器、交叉编译器的 `--query-driver`），换机器就得改，所以它是每台机器自己的。
 
 代码提示的数据源是**仓库根的 `compile_commands.json`**（同样不入库），由
-`tools/gen_compile_commands.py` 生成，44 条覆盖五组代码：
+`tools/gen_compile_commands.py` 生成，32 条覆盖三组代码：
 
 | 组 | 条数 | 编译参数来源 |
 |---|---|---|
-| 固件 C23 核心（`board/main/*.c`） | 16 | **直接取自 ESP-IDF 自己的** `build/compile_commands.json`——自带上百条 `-I`、`sdkconfig.h` 与 `-DFENG_KV_Q2` 这类只在构建期存在的宏 |
+| 固件 C23 核心（`core/*.c`） | 16 | **直接取自 ESP-IDF 自己的** `build/compile_commands.json`——自带上百条 `-I`、`sdkconfig.h` 与 `-DFENG_KV_Q2` 这类只在构建期存在的宏 |
 | PC 驱动（`pc/*.cpp`） | 15 | 脚本构造：`-std=c++23` + `-Icore` + q2 宏 |
-| 手机引擎（`core/*.c` + `phone/engine/feng_{phone,neon}.c`） | 11 | 脚本构造：`-std=c23 -DFENG_PHONE=1` + core/engine 两个 include + MSYS2 的 ucrt64 include（winpthreads 供 pthread） |
-| Android JNI | 1 | 同上；探测到 NDK 时补 `--target=aarch64-linux-android` |
 | CUDA（`feng_cuda.cu`） | 1 | 脚本探测 `CUDA_PATH`，否则取 NVIDIA 固定安装位置里版本号最大的 |
 
 **增删 `.c`/`.cpp` 文件、或改过 `board/main/CMakeLists.txt` 之后，重跑一次**：
@@ -392,12 +390,11 @@ python tools\gen_compile_commands.py          # 加 --check 只报告、不写�
 
 不重跑的话新文件拿不到编译参数（退化成"只有 `-Icore`"）。固件那 16 条依赖
 `board/build/compile_commands.json`——**没跑过 `idf.py build` 就没有它**，
-脚本会明确提示并跳过，其余四组不受影响。
+脚本会明确提示并跳过，其余三组不受影响。
 
 > 引擎两层各有天然的解析边界，所以 x86 主机上也能完整提示：`feng.h` 里的
-> `#include "esp_attr.h"` 在 `#if defined(ESP_PLATFORM)` 内，手机端的
-> `#include <arm_neon.h>` 在 `#if defined(__aarch64__)` 内——预处理阶段就跳过了，
-> 不需要准备 xtensa/arm 的 sysroot。
+> `#include "esp_attr.h"` 在 `#if defined(ESP_PLATFORM)` 内——预处理阶段就跳过了，
+> 不需要准备 xtensa 的 sysroot。
 
 
 ## 5. 常用命令
@@ -405,15 +402,15 @@ python tools\gen_compile_commands.py          # 加 --check 只报告、不写�
 当前版本快速路径（构建 + 全量回归 + 标准基准）：
 
 ```powershell
-python tools\check_all.py                                  # 文档 → 构建 → 单测 → 矩阵 → 位精确
-python scripts\bench_standard.py --model v4/base --tag v3_19_pc4    # 英文基准（SciQ / PIQA）
+python tools\check_all.py                                  # 文档 → 构建 → 单测 → 矩阵 → 位精确（默认模型 board/model_export_5.0-embed；加 --require-model 缺模型即失败）
+python scripts\bench_standard.py --model v5/5.0 --tag v5_0    # 英文基准（SciQ / PIQA；与 v4.0 同一套，v5.0 未重跑）
 ```
 
 数据与训练（Python 一律用上表的 venv 解释器）：
 
-**当前 v4.0 的完整链路见 [`docs/v4-pipeline.md`](docs/v4-pipeline.md)**（数据合并 → 检索重建 →
-全参 SFT → 检索回放 → 名字补丁 → 导出/验收），下面这一段是 v3 时代的**历史命令**，
-其中的 `archive/…` 目录已删除、不可复现，只作训练方法的参考。
+**当前 v5.0 的完整链路见 [`docs/v4-pipeline.md`](docs/v4-pipeline.md)**（Qwen4 重生成 → 旧教师 50/50 混合 →
+soup → 检索回放 → MLP 差量缩放 → `v5/5.0` → embedding 混合 → 5.0-embed 导出/验收；v4.0 链路在该文
+保留为历史），下面这一段是 v3 时代的**历史命令**，其中的 `archive/…` 目录已删除、不可复现，只作训练方法的参考。
 
 ```powershell
 # 【历史】v3 渐进长文数据 → 训练 → 8k 对话微调 → 检索 SFT（严格按此顺序）
@@ -487,7 +484,7 @@ ESP32 固件（在 `board\` 下）：
 ```powershell
 # 0) 导出板端模型（从 HF 权重生成 model.bin / tokenizer.bin / ref_logits.bin）
 $py = "python"        # 换成装了 torch + transformers 的解释器
-& $py board/tools/export_model.py --model v4/hybrid_B_emb319 --out board/model_export_4.0-embed
+& $py board/tools/export_model.py --model v4/hybrid_B_embv5m12 --out board/model_export_5.0-embed --ctx 2048 --keep 200
 
 # 1) PC 端一致性自检（改内核后必跑）
 & "<MSYS2>\ucrt64\bin\gcc.exe" -std=c23 -O2 -c ..\core\feng_model.c -o fm.o -I..\core   # 核心逐个编成 .o
@@ -496,15 +493,15 @@ $py = "python"        # 换成装了 torch + transformers 的解释器
 & "<MSYS2>\ucrt64\bin\gcc.exe" -std=c23 -O2 -c ..\core\feng_smp.c   -o fs.o -I..\core
 & "<MSYS2>\ucrt64\bin\gcc.exe" -std=c23 -O2 -c ..\core\feng_tokenizer.c -o ft.o -I..\core
 & "<MSYS2>\ucrt64\bin\g++.exe" -std=c++23 -fno-exceptions -fno-rtti -fno-threadsafe-statics `
-    -O2 -o pc\pc_check.exe pc_check.cpp fm.o fl.o fq.o fs.o ft.o -I..\main -lm
-.\pc\pc_check.exe ..\model_export_4.0-embed ..\model_export_4.0-embed/ref_logits.bin
+    -O2 -o pc\pc_check.exe pc_check.cpp fm.o fl.o fq.o fs.o ft.o -I..\core -lm
+.\pc\pc_check.exe ..\model_export_5.0-embed ..\logs\c_logits_check_all.bin
 
 # 1b) 带 tool 的 PC 运行时 / 板端代理套件（必须带 feng_calc.c + feng_tools.c + feng_memory.c）
 #    （核心同样是 gcc -std=c23 逐个编成 .o 后交给 g++ 链接，见上面 pc_check 那段）
 & "<MSYS2>\ucrt64\bin\g++.exe" -std=c++23 -fno-exceptions -fno-rtti -fno-threadsafe-statics `
     -O2 -DFENG_KV_Q2=1 -DFENG_KV_Q2_BLOCK=8 -o pc\pc_kv_suite_q2b8.exe `
-    pc_kv_suite.cpp fm.o fl.o fq.o fs.o ft.o feng_calc.o feng_tools.o feng_memory.o feng_sample.o -I..\main -lm
-.\pc\pc_kv_suite_q2b8.exe ..\model_export_4.0-embed ..\pc\prompt_long.txt 5200    # 27/27 + 4/4
+    pc_kv_suite.cpp fm.o fl.o fq.o fs.o ft.o feng_calc.o feng_tools.o feng_memory.o feng_sample.o -I..\core -lm
+.\pc\pc_kv_suite_q2b8.exe ..\model_export_5.0-embed ..\pc\prompt_long.txt 5200    # 27/27 + 4/4
 
 # 2) 编译固件
 $env:IDF_TOOLS_PATH = "<IDF 工具链目录>"      # 本机路径见 scripts/local_paths.json
@@ -513,18 +510,18 @@ idf.py -DFENG_USE_Q2_KV=ON build      # 发布配置：q2 / 2048 ctx
 
 # 3) 烧录（固件；换模型只需后两条；偏移以 partitions.csv 为准）
 $esp = "python"                              # 换成带 esptool 的解释器
-& $esp -m esptool --chip esp32s3 --port COM20 -b 921600 write_flash `
+& $esp -m esptool --chip esp32s3 --port COM6 -b 921600 write_flash `
     0x0 build\bootloader\bootloader.bin 0x8000 build\partition_table\partition-table.bin 0x10000 build\feng_30m.bin
-& $esp -m esptool --chip esp32s3 --port COM20 -b 921600 write_flash 0x110000  model_export_4.0-embed\model.bin
-& $esp -m esptool --chip esp32s3 --port COM20 -b 921600 write_flash 0x1000000 model_export_4.0-embed\tokenizer.bin
+& $esp -m esptool --chip esp32s3 --port COM6 -b 921600 write_flash 0x110000  model_export_5.0-embed\model.bin
+& $esp -m esptool --chip esp32s3 --port COM6 -b 921600 write_flash 0x1000000 model_export_5.0-embed\tokenizer.bin
 
 # 或者直接用一键脚本（路径走参数/环境变量，偏移已对齐 partitions.csv）
-.\flash.ps1 -Port COM20 -EspIdfPath "<esp-idf>" -ModelDir .\model_export_4.0-embed
+.\flash.ps1 -Port COM6 -EspIdfPath "<esp-idf>" -ModelDir .\model_export_5.0-embed
 
 # 4) 串口对话 / 稳定性 / 编码自检
-python scripts\esp32_chat.py --port COM20 --question "你是谁？"
-python scripts\esp32_multi.py --port COM20
-python scripts\esp32_enc_test.py COM20
+python scripts\esp32_chat.py --port COM6 --question "你是谁？"
+python scripts\esp32_multi.py --port COM6
+python scripts\esp32_enc_test.py COM6
 ```
 
 文档自检：`python tools\check_md.py` + `python tools\check_docs.py`（改文档后两个都要跑）。
@@ -538,7 +535,7 @@ python scripts\esp32_enc_test.py COM20
 
 ## 6. 硬性约束与踩过的坑（改代码前先看）
 
-1. **教师生成与训练严格串行**，绝不同时占卡；27B 教师用 `--no-cuda-graph`、`reasoning_effort:none`、并发 8。
+1. **教师生成与训练严格串行**，绝不同时占卡；旧 27B 教师用 `--no-cuda-graph`、`reasoning_effort:none`、并发 8。当前 Qwen4-35B-A3B 重生成按用户指定 64 并发；`scripts/v4_teacher_gen.py` 的 `--max-ctx 0` 会自动读取 `/v1/models` 的每槽上下文（首轮 4096；23:04 服务重启后自报 262144），换服务配置后重新运行会同步。`tools/switch_to_train.ps1` 已改为检查 `data/qwen4_teacher.jsonl` + `data/qwen4_rejects.jsonl`，并同时识别旧 `ninfer-serve` 与 Qwen4 的 Basalt `serve.server` 进程链。
 2. **llama.cpp `--parallel N` 会把 `-c` 均分给 N 个槽**：总上下文必须写成「每槽上下文 × N」，否则长提示被静默截断（v1 曾因此作废 2 万条教师数据）。
 3. **显存安全**：lm_head + 交叉熵必须走 `scripts/student_utils.py::chunked_lm_loss`（512 token 分块 + checkpoint），32k 阶段峰值 10.28 GiB，16GB 卡上不要并发跑其他任务。
 4. **注意力后端**：训练用 `torch.nn.attention.sdpa_kernel` 的 EFFICIENT/FLASH 后端；该 torch 构建的 SDPA 不支持 GQA，所以学生用 MHA（7=7），改 GQA 需同步改 C++ 引擎（`feng_llm.c` 里要加 KV 头广播）。
@@ -546,10 +543,10 @@ python scripts\esp32_enc_test.py COM20
 6. **flash 前 16MB 的 mmap 窗口是硬边界**（NOR flash 24 位地址上限，**不是模块容量**——模块是 32MB）：`model.bin`（15,659,904 B = 0xEEF380）必须结束在 0x1000000 之前；现行分区为 `model 0x110000/0xEF0000`、`tokdata 0x1000000/0x80000`（tokdata 用 `esp_partition_read` 读，可放窗口外）。烧录偏移必须与 `board/partitions.csv` 保持一致：`flash.ps1` 已按此修正为 `model=0x110000` / `tokdata=0x1000000`，改动分区表时要同步改脚本。
 7. **板端内存账**：权重只能 flash mmap 流式读，不能预载进 SRAM（每层 Q4 ≈0.95MB，内部 SRAM 只剩 ~271KB）；
    KV 默认 int8（`FENG_KV_INT8=1`，`MAX_CTX=1024`，9.93MB PSRAM），可选 q2 block8
-   （`idf.py -DFENG_USE_Q2_KV=ON build`，`MAX_CTX=2048`，9.62MB，4.0-embed 的 32 题 PC 矩阵 27/27 + 召回 4/4
+   （`idf.py -DFENG_USE_Q2_KV=ON build`，`MAX_CTX=2048`，9.62MB，5.0-embed 的 32 题 PC 矩阵 27/27 + 召回 4/4
    + 算术子集 21/21；固件默认多轮上下文、`\reset` 清空，见 `docs/CHANGELOG.md` 的 v3.13 节）；板上 32k 上下文在 KV 内存上不可能，
    长文只能走滑窗/attention sink/线性注意力。
-8. **速度现状**：标量路径已到 S3 单发射天花板（每步 ~4-5 周期；短上下文 2.26 tok/s ≈ 938 ms/token @ ctx 19（q2/2048 发布配置））。默认开启三项小幅数值优化（`FENG_GEMV_MADD` 纯 madd 链、`FENG_FAST_EXP` 快速 exp、`FENG_Q2_VFOLD` V 段折叠）：三者累计 logits 差 **4.8e-6**（Q4 量化误差 2.94）、32 题矩阵输出与优化前**逐字相同**。**长上下文成本仍在注意力本体**：q2/2048 单次 forward 从 **2.20 s 降到 1.58 s**（2026-10-18：7 个 head 按 4/3 切给两个核，K/softmax/V 全并行；单核基准 2199 ms → 双核 1584 ms、1024 ctx 1342→1034 ms、256 ctx 694→616 ms，5 条固定提示输出**逐字相同**；开关 `-DFENG_ATTN_PARTS=1` 可回退单核 A/B）。原单核成本 = K 0.84 + softmax 0.05 + V 0.83 + 权重等 0.51；短上下文仍由 Q4 权重流式读主导（2.33 tok/s）。q2 注意力另有四处位精确优化（字节 LUT + `[layer][head][t]` 顺序布局 + 内联 fp16→fp32 + 2-token 展开）；prefill 用 `feng_forward_ex(..., want_logits=0)` 跳过中间 token 的 lm head（每个省 ~115 ms，最后一个 token 必须算）。**A8 整数 GEMV 已实测：S3 上比 FPU 慢 36%（`mull` 慢），只在 PC 上快 20%，默认关闭**。改 GEMV/注意力/布局后必须用 PC 32 题矩阵与上一版对比（位精确改动要求**逐字节**，数值改动要求 27/27+4/4 且给出差异量级）。**PIE 路线已实测结案**：裸吞吐 0.63–1.38 周期/MAC 有空间，但 S3 没有字节移位指令、4-bit 权重必须靠 LUT 展开（≥1 次标量 load+store / 权重），正确的整块内核只做到 **1.05×**——不要再写 PIE 内核（`docs/CHANGELOG.md` v3.16-embed 附录）；不要再做没有实测收益的内层微调。
+8. **速度现状**：标量路径已到 S3 单发射天花板（每步 ~4-5 周期；短上下文 **2.05–2.08 tok/s**，decode-only。**5.0-embed 2026-12-16 复测**：ctx 19 的「你好」2.08 tok/s / 481 ms/token、ctx 42 的「用三句话描述春天。」2.05 tok/s / 488 ms/token（2.05–2.08，ctx 19–42；`logs/board_speed_v5_hello.txt`、`logs/board_speed_v5_spring.txt`），与 4.0-embed 的 2.05–2.08（ctx 19–44，硬复位，2026-12-14 复测；ctx 19 的「你好」2.08 tok/s / 481 ms/token，ctx 44 的短答 2.05 tok/s / 489 ms/token）持平；旧文 2.33/2.26/938 ms 来自已废弃的 pos/total 口径，不可比（q2/2048 发布配置））。默认开启三项小幅数值优化（`FENG_GEMV_MADD` 纯 madd 链、`FENG_FAST_EXP` 快速 exp、`FENG_Q2_VFOLD` V 段折叠）：三者累计 logits 差 **4.8e-6**（Q4 量化误差 2.94）、32 题矩阵输出与优化前**逐字相同**。**长上下文成本仍在注意力本体**：q2/2048 单次 forward 从 **2.20 s 降到 1.58 s**（2026-10-18：7 个 head 按 4/3 切给两个核，K/softmax/V 全并行；单核基准 2199 ms → 双核 1584 ms、1024 ctx 1342→1034 ms、256 ctx 694→616 ms，5 条固定提示输出**逐字相同**；开关 `-DFENG_ATTN_PARTS=1` 可回退单核 A/B）。原单核成本 = K 0.84 + softmax 0.05 + V 0.83 + 权重等 0.51；短上下文仍由 Q4 权重流式读主导（2.05–2.08 tok/s，decode-only）。q2 注意力另有四处位精确优化（字节 LUT + `[layer][head][t]` 顺序布局 + 内联 fp16→fp32 + 2-token 展开）；prefill 用 `feng_forward_ex(..., want_logits=0)` 跳过中间 token 的 lm head（每个省 ~115 ms，最后一个 token 必须算）。**A8 整数 GEMV 已实测：S3 上比 FPU 慢 36%（`mull` 慢），只在 PC 上快 20%，默认关闭**。改 GEMV/注意力/布局后必须用 PC 32 题矩阵与上一版对比（位精确改动要求**逐字节**，数值改动要求 27/27+4/4 且给出差异量级）。**PIE 路线已实测结案**：裸吞吐 0.63–1.38 周期/MAC 有空间，但 S3 没有字节移位指令、4-bit 权重必须靠 LUT 展开（≥1 次标量 load+store / 权重），正确的整块内核只做到 **1.05×**——不要再写 PIE 内核（`docs/CHANGELOG.md` v3.16-embed 附录）；不要再做没有实测收益的内层微调。2026-12-14 板端复测：`-O3` 仅 2.05→2.06（decode 13681→13580 ms，固件 +672 B），未采用；`-O3 -funroll-loops` 2.05、8 累加器 1.83（慢 11%），均回退；默认仍 `-O2`、291,312 B。
 8.5 **采样器统一**：`core/feng_sample.c` 的 `feng_sample_greedy`（1.15 重复惩罚 + no-repeat 3-gram）是
    固件 / `pc_chat` / `pc_kv_suite` / `pc_mt_suite` 的唯一采样入口；改采样器后必须重跑 PC 32 题矩阵
    并与上一版输出对比（v3.20 那次为**逐字节 0 差异**），再上板。
@@ -575,7 +572,8 @@ python scripts\esp32_enc_test.py COM20
 - **写了数字**：数字必须能追到 `eval/*.json`、`summary.json` 或 `logs/` 里的实测；没有出处的一律删掉或标注"预期/估算"，
   不要写没有日志支撑的精确值。
 - **换了模型版本**：重跑 `eval_planA_scope.py` + `eval_longctx.py`，数字同步进 `docs/CHANGELOG.md` / `README.md` / `docs/USAGE.md`
--  （PC 与板端两套口径必须分别标清：**权重** PC=v4.0 / 手机/ESP32=4.0-embed，**引擎**=v4.0（严格 C23）；算式的验收口径是
+-  （权重口径必须标清：**ESP32 发布权重**=5.0-embed，**PC 发布权重**=`v5/5.0`，**引擎**=v5.0（严格 C23）；
+  上一版是 4.0-embed / `v4/patch_name_e5_lr5e-6` / v4.0 引擎。算式的验收口径是
   **tool 回答**，不是模型算——pc_kv_suite 会把算式任务路由到 feng_calc）。
 
 ## 8. 排障速查

@@ -27,7 +27,7 @@ tags:
 
 An open-source 29.43M-parameter Chinese chat model that runs **fully offline on a
 microcontroller** — Q4 weights streamed from flash via mmap, q2 KV cache in PSRAM,
-**2.33 tok/s** on a 240 MHz dual-core ESP32-S3.
+**2.05–2.08 tok/s** (decode-only, ctx 19–44, re-measured 2026-12-14) on a 240 MHz dual-core ESP32-S3.
 
 > **从零训练，不是任何模型的微调。** 采用 Qwen3 的网络结构，但权重、词表、训练数据
 > 全部自建。训练数据是**教师蒸馏**（自制中文提示词 + 27B 教师输出）。
@@ -39,8 +39,8 @@ microcontroller** — Q4 weights streamed from flash via mmap, q2 KV cache in PS
 [GitHub](https://github.com/jiaheng0815/feng-30m) ·
 [Gitee](https://gitee.com/fengjiaheng123/feng-30m)（国内镜像）
 
-- 权重版本：**4.0**（PC，本仓库根目录）
-- **手机/ESP32（`esp32/` 子目录）= 4.0-embed，不是 PC 4.0 的 QAT**：
+- 权重版本：**4.0**（PC 离线验证，本仓库根目录）
+- **ESP32（`esp32/` 子目录）= 4.0-embed，不是 PC 4.0 的 QAT**：
   由测试版 `4.0-20261018H` 发布，Q4 网关 27/27 + 4/4、PPL 102.99。
   详见 [CHANGELOG 4.0-embed 节](https://github.com/jiaheng0815/feng-30m/blob/main/docs/CHANGELOG.md)
 - 文档：[使用说明](https://github.com/jiaheng0815/feng-30m/blob/main/docs/USAGE.md) ·
@@ -134,15 +134,15 @@ Q: 掷骰子                A: 掷骰子：4 点。
 > 只有 PIQA acc_norm +0.82。同期换来的收益是：strict-v7 留出两套各 **+1**（17→18、15→16）、
 > 拒答 62→64/64；长文命中反而少了 3 题。只跑一次、没有多次采样，无法判断是否超出噪声。
 
-**手机/ESP32（4.0-embed，Q4 权重 + q2 KV，2048 上下文，9.62 MB PSRAM）**
+**ESP32（4.0-embed，Q4 权重 + q2 KV，2048 上下文，9.62 MB PSRAM）**
 
 | 评测 | 结果 |
 |---|---|
 | 32 题矩阵 + 算术子集 | **27/27 + 4/4**、**21/21** |
 | 长文召回 | 4/4（旧口径，约 1525 token） |
 | tool / 记忆 | 13/13 / **24/24** |
-| 生成速度 | **2.33 tok/s**（固件统计口径，短回复最佳值） |
-| 固件体积 | 280,736 B |
+| 生成速度 | **2.05–2.08 tok/s**（decode-only，ctx 19–44 硬复位复测 2026-12-14；旧 2.33 为 pos/total 含 prefill 口径） |
+| 固件体积 | 291,312 B |
 
 **英文标准基准（0-shot，lm-evaluation-harness）**
 
@@ -203,7 +203,7 @@ idf.py -DFENG_USE_Q2_KV=ON build      # 发布配置：q2 KV / 2048 上下文
 
 **请先读这一段再决定要不要用。**
 
-- **速度慢**：板端 2.33 tok/s，约 0.43 秒一个字。适合短对话，不适合长文生成。
+- **速度慢**：板端 2.05–2.08 tok/s（decode-only，ctx 19–44；旧 2.33 为 pos/total 口径），约 0.48–0.49 秒一个字。适合短对话，不适合长文生成。
 - **不是通用大模型**：29.43M 参数、16k 词表。常识面窄，复杂推理、代码、数学都做不了
   （算术走 tool，不走模型）。
 - **多轮「你我分辨」是已确认的容量硬边界**：连续多轮里"我叫什么 / 你叫什么"会出现串名。

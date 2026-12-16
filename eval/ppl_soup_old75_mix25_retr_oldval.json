@@ -1,0 +1,11 @@
+{
+ "model": "v4\\soup_old75_mix25_retr\\ctx32768\\final",
+ "data": "data\\v4_val.oldteacher_20261017.jsonl",
+ "samples": 689,
+ "assistant_tokens": 62366,
+ "all_tokens": 86101,
+ "nll_assistant": 245774.11226966977,
+ "nll_all": 363345.93605041504,
+ "ppl_assistant": 51.461551006483475,
+ "ppl_all": 68.03325992445559
+}

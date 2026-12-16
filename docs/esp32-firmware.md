@@ -3,13 +3,15 @@
 把 **feng-30m**（Qwen3 架构：11 层 / hidden 448 / 7 头 MHA / FFN 896 / 16k 词表 /
 tied embedding，29.43M 参数）量化成 Q4 后**在 ESP32-S3 上离线对话**。
 
-> **当前固件（2026-10-18：引擎 v4.0；手机/ESP32 权重 4.0-embed）**
-> - 权重：**4.0-embed**（导出在 `../board/model_export_4.0-embed/`，Q4 权重 + q2 KV；测试版 `4.0-20261018H`）
-> - 引擎：**v4.0 / 严格 C23**（零堆、零全局构造；PC 侧仍 C++23 + CUDA），app 分区 **282,544 B**
+> **当前固件（2026-12-16：引擎 v5.0；ESP32 发布权重 5.0-embed）**
+> - 权重：**5.0-embed**（导出在 `../board/model_export_5.0-embed/`，源 `v4/hybrid_B_embv5m12`；Q4 权重 + q2 KV）
+> - 引擎：**v5.0 / 严格 C23**（零堆、零全局构造；PC 侧仍 C++23 + CUDA），app 分区 **291,312 B**
 > - 配置：**q2 block8 KV / 2048 ctx**（`idf.py -DFENG_USE_Q2_KV=ON build`），KV 9.62 MB PSRAM
 > - 记忆：工具抽取的事实写 **NVS**，断电/重启不丢；`\reset` / `\mem clear` / 写满自动开新对话时清空
-> - 实测：矩阵 **27/27 + 4/4**、算术子集 **21/21**、tool **13/13**、记忆 **12/12**、
->   速度 **2.33 tok/s**（短上下文/短回复的最佳值；逐 token 随上下文变化）
+> - 实测（5.0-embed）：矩阵 **27/27 + 1(自由) + 4/4**、算术子集 **21/21**、tool **13/13**、记忆 **24/24**、多轮 **10/10**、
+>   速度 **2.05–2.08 tok/s**（decode-only，ctx 19–42）
+> - 上一版 **4.0-embed**（测试版 `4.0-20261018H`，2026-10-18）退为历史/对照基线：矩阵 27/27 + 4/4、算术 21/21、
+>   tool 13/13、记忆 24/24、多轮 10/10、PPL 102.99、长文 108/128；**长文 5.0-embed 为 107/128（少 1 题），如实记录**
 
 ## 0. 硬件要求（复现必读）
 
@@ -32,7 +34,7 @@ VDD_SPI 1.8 V（同系列 N16R8V / N32R8V 已 EOL）。
 ┌─ ESP32-S3-WROOM-2-N32R16V（32MB Octal flash + 16MB Octal PSRAM，1.8V） ──────────┐
 │  flash: 0x110000   model.bin      14.93 MB, Q4 block-64, mmap 直读（不占 RAM）   │
 │         0x1000000  tokenizer.bin  413 KB, 启动时读入 PSRAM                       │
-│         0x0010000  app            282,544 B（factory 分区 1 MB，余 73.0%）         │
+│         0x0010000  app            291,312 B（factory 分区 1 MB，余 72.2%）         │
 │  PSRAM: KV cache q2/block8 2048 ctx = 9.62 MB + 工作区/分词 ≈ 1.0 MB             │
 │  时钟 : CPU 240MHz ×2   flash OPI-DTR 120MHz   PSRAM OCT 120MHz                  │
 │  串口 : UART0 115200 8N1（`you> ` 提示符，`<< 内容 >>END` 流式回复）             │
@@ -87,22 +89,44 @@ v3.17 固件 **64 轮 64/64 成功**（8 问循环 ×8，平均 12.5 s/轮，最
 **交互输入建议 ≤ ~150 tokens（≈400 字节中文）**，长文请在 PC 上跑。
 日志：`../logs/board_longprompt_2turn_491tok.txt`、`../logs/board_longprompt_2turn.txt`。
 
+### 1.4 v5.0-embed 发布验收（2026-12-16，引擎 v5.0 + q2/2048）
+
+| 项目 | 结果 | 出处 |
+|---|---|---|
+| Q4 32 题矩阵 + 长文召回 | **27/27 + 1(自由) + 长文召回 4/4** | `../logs/pc_kv_suite32_5try_embv5m12.txt`、`../logs/check_all_v5_skipdocs.log` |
+| 算术子集（tool） | **21/21** | `../logs/check_all_v5_skipdocs.log` |
+| 板端 tool 专项 | **13/13** | `../logs/board_tools_v5.txt` |
+| 板端记忆 24 题 | **24/24** | `../logs/board_memory_24_v5.txt` |
+| 板端多轮 | **10/10** | `../logs/board_multi_v5.txt` |
+| 速度（decode-only，ctx 19–42） | **2.05–2.08 tok/s** | `../logs/board_speed_v5_hello.txt`、`../logs/board_speed_v5_spring.txt` |
+| PC PPL-old（689 条） | **95.43**（4.0-embed 102.99） | `../eval/ppl_board5_embv5m12.json` |
+| 留出 h1 / h2 | 19/30 · 15/30（与 4.0-embed 持平） | `../eval/h1_board5_embv5m12.json`、`../eval/h2_board5_embv5m12.json` |
+| 冻结留出 200 题 | **86/200**（4.0-embed 85） | `../eval/heldout200_board5_embv5m12.json` |
+| 长文（4k/8k/16k/32k） | **107/128（28/28/26/25）**（4.0-embed 108） | `../eval/longctx32_v4_hybrid_B_embv5m12.json` |
+| 多轮回归（PC 模拟固件） | 8/10 · 11/12 · 9/10（4.0-embed 7/10 · 8/12 · 9/10） | `../logs/mt_suite_embv5m12.txt` |
+| 固件 | **291,312 B**（与 4.0 发布固件同字节数） | `../board/build/feng_30m.bin` |
+
+> 选 `v4/hybrid_B_embv5m12` 是最终板端扫描中唯一同时过 Q4 27/27 + 4/4 且长文 107 的最优候选：
+> 底座 `v4/4.0-20261018B/ctx32768/final` 的全部非 embedding 权重 + tied embedding/lm_head 换成
+> `0.88 × v4/base_v319b6_deq + 0.12 × v4/mlp_a1.5`。候选扫描见 `docs/board-qat-5.0.md`。
+
 ## 2. 拿模型（PC 上执行，二选一）
 
-推荐直接下载 Release 附件 **`feng-30m-v4.0-embed-release.zip`**，取其中 `weights/esp32/`
+推荐直接下载 Release 附件 **`feng-30m-v5.0-embed-release.zip`**，取其中 `weights/esp32/`
 （已导出，板端/PC 引擎通用）。
-想自己导出（当前板端权重 = 4.0-embed，Q4 权重 + q2 KV）：
+想自己导出（当前板端权重 = 5.0-embed，Q4 权重 + q2 KV；源 `v4/hybrid_B_embv5m12`）：
 
 ```powershell
 $py = "python"                    # 换成装了 torch + transformers 的解释器
-& $py board\tools\export_model.py --model <板端 HF 权重目录> --out board\model_export_4.0-embed
-# -> model_export_4.0-embed/model.bin      14.93 MB（Q4 块64 + fp16 norms/scales）
-#    model_export_4.0-embed/tokenizer.bin  413 KB
+& $py board\tools\export_model.py --model v4\hybrid_B_embv5m12 --out board\model_export_5.0-embed --ctx 2048 --keep 200
+# -> model_export_5.0-embed/model.bin      14.93 MB（Q4 块64 + fp16 norms/scales）
+#    model_export_5.0-embed/tokenizer.bin  413 KB
 #    ref_logits.bin / ref_ids.json / export_info.json
 ```
 
-> 注意：PC 的 HF 权重没做量化感知训练，导出给引擎会退化（同套 32 题矩阵 22/27 vs 27/27，
-> `../logs/pc_kv_suite32_v3_14pc2_q2b8.txt`）。引擎只认板端双 QAT 权重。
+> 注意：5.0-embed 不是 PC 发布权重 `v5/5.0` 的简单 Q4 导出——整模换成 v5 的 Q4 直接导出只有
+> **22/27 + 4/4**（翻译/情绪/推荐崩）。发布用的是 embedding 混合后的 `v4/hybrid_B_embv5m12`：
+> 27/27 + 1(自由) + 长文召回 4/4；其长文 107/128 比 4.0-embed 的 108 少 1 题，不宣称超过旧板端。
 
 ## 3. PC 端一致性自检（强烈建议先跑）
 
@@ -111,39 +135,45 @@ $py = "python"                    # 换成装了 torch + transformers 的解释�
 ```powershell
 $src = @('pc/pc_check.cpp','core/feng_model.c','core/feng_llm.c','core/feng_quant.c',
          'core/feng_smp.c','core/feng_tokenizer.c','-Icore','-lm')
+$core = Get-ChildItem core/feng_*.c | ForEach-Object FullName
+& "<MSYS2>\ucrt64\bin\gcc.exe" -std=c23 -O2 -c @core -Icore
 & "<MSYS2>\ucrt64\bin\g++.exe" -std=c++23 -fno-exceptions -fno-rtti -fno-threadsafe-statics -O2 `
   -o pc\pc_check.exe @src
-pc/pc_check.exe board/model_export_4.0-embed board/model_export_4.0-embed/ref_logits.bin
+pc/pc_check.exe board/model_export_5.0-embed logs/c_logits_check_all.bin
 ```
 
-> 路径换成你本机的即可；`model_export_4.0-embed` 也可指向 Release 包里 `model.bin` 所在目录。
+> 路径换成你本机的即可；`model_export_5.0-embed` 也可指向 Release 包里 `model.bin` 所在目录。
 > 更省事：`.\build_pc_chat.ps1`（Windows 默认 **MSVC 两趟**，自动加载 vcvars64：
 > 核心 `/std:clatest /TC`、驱动 `/std:c++latest /TP`）
-> 一次构建全部 13 个 PC 产物；上面的 g++ 命令等价于 `-MinGW` 备用路径。
+> 一次构建全部 14 个 PC 产物；上面的命令等价于 `-MinGW` 备用路径。
 
-期望输出（4.0-embed 实测）：
+期望输出（**5.0-embed 实测**，2026-12-16 check_all）：
 
 ```
-logits check: n=16384 max|diff|=1.2744 mean|diff|=0.41395  argmax c=5331 ref=5331 MATCH
+logits check: n=16384 max|diff|=1.5036 (limit 3.50) mean|diff|=0.57912  argmax c=5331 ref=5331 MATCH
 ```
 
-这里的 1.27 是**纯 Q4 量化误差**（对 fp32 参考）。要验证实现本身是否等价，再跑：
+这里的 1.5036 是**纯 Q4 量化误差**（对 fp32 参考）。要验证实现本身是否等价，再跑：
 
 ```powershell
 $env:CUDA_VISIBLE_DEVICES=''
 & "<带 torch 的 python>" pc\verify_c_vs_torch.py `
-   --export ..\model_export_4.0-embed --model <4.0-embed包>\weights\hf `
-   --c-logits ../model_export_4.0-embed/ref_logits.bin
+   --export board\model_export_5.0-embed --model v4\hybrid_B_embv5m12 `
+   --c-logits logs\c_logits_check_all.bin
 # [C vs torch(Q4)] max|diff| = 0.0000   ← 实现逐位一致
 ```
+
+> 4.0-embed 时代的期望输出是 `max|diff|=1.2744`（已随权重更换）；v3.19-embed 时代是 2.6604（见 §8 历史）。
+> 换权重后 `max|diff|` 会变，**以当前导出目录的实际输出为准**，不要把旧值当验收标准。
 
 > **可选 CUDA 加速**（RTX 显卡）：`.\build_pc_cuda.ps1` 用 MSVC + nvcc 构建
 > `pc\pc_chat_cuda.exe` / `pc_check_cuda.exe` / `pc_kv_suite_cuda.exe` 等，
 > GEMV 走 GPU。实测生成 157 → **322 tok/s**（约 2.0×），32 题矩阵输出与 CPU 版逐字一致；
 > prefill 因 PCIe 往返固定开销变慢（59 → 110 ms/12 token）。板端固件不含 CUDA。
 > 这个脚本只在 PC 上用；`FENG_CUDA=0` 可强制走 CPU 路径做 A/B。
+> 上组数字是 v4.0 引擎时代的后端基准；v5.0 未重测 CUDA。
 
-## 4. 编译固件（ESP-IDF v5.5.5）
+## 4. 编译固件（ESP-IDF v6.1.1）
 
 ```powershell
 $env:IDF_TOOLS_PATH = "<IDF 工具链目录>"
@@ -154,28 +184,29 @@ idf.py -DFENG_USE_Q2_KV=ON build     # 发布配置：q2 / 2048 ctx；不带 -D 
 
 > 目标芯片、分区表与 flash/PSRAM 配置都已在 `sdkconfig.defaults`、`partitions.csv`、
 > `main/CMakeLists.txt` 里写好。C23 与体积约定：
-> 全组件 `-std=c++23 -fno-exceptions -fno-rtti -fno-threadsafe-statics`；
+> 固件目标使用 `-std=gnu23`（IDF 的 Xtensa 头需要 GNU asm），共享核心仍按严格 C23 书写；
 > 非热点模块（tokenizer / tool / model / gbk / main）用 `-Os`，推理热点
 > （`feng_llm` / `feng_quant` / `feng_smp` / `feng_sample`）保持 `-O2`。
-> 当前 app **282,544 B**（关掉彩蛋 282,336 B、v3.20 的 C++23 版 304,192 B、C 版基线 307,392 B）；新增代码后请对比该体积。
+> 当前 app **291,312 B**（v5.0 引擎，与 4.0 发布固件同字节数；关掉彩蛋 291,120 B、v3.20 的 C++23 版 304,192 B、C 版基线 307,392 B）；新增代码后请对比该体积。
 
-## 5. 烧录（COM20 = CH343；COM19 = 芯片原生 USB-JTAG，两个都能烧）
+## 5. 烧录（本机 5.0-embed 实测/发布验收端口 = COM6；旧记录里的 CH343 COM20、原生 USB-JTAG COM19 为历史）
 
 ```powershell
 $py = "python"        # 换成带 esptool 的解释器（ESP-IDF 自带的那个也行）
-# ① 固件（首次烧录、或改过 sdkconfig/分区表之后）
-& $py -m esptool --chip esp32s3 --port COM20 -b 921600 write_flash `
+# ① 固件（首次烧录、或改过 sdkconfig/分区表之后）：v5.0 发布固件 = board/build/feng_30m.bin（291,312 B）
+& $py -m esptool --chip esp32s3 --port COM6 -b 921600 write_flash `
     0x0 build\bootloader\bootloader.bin 0x8000 build\partition_table\partition-table.bin `
     0x10000 build\feng_30m.bin
-# ② 换模型只需这两条
-& $py -m esptool --chip esp32s3 --port COM20 -b 921600 write_flash 0x110000  model_export_4.0-embed\model.bin
-& $py -m esptool --chip esp32s3 --port COM20 -b 921600 write_flash 0x1000000 model_export_4.0-embed\tokenizer.bin
+# ② 换模型只需这两条（当前发布权重 = 5.0-embed）
+& $py -m esptool --chip esp32s3 --port COM6 -b 921600 write_flash 0x110000  model_export_5.0-embed\model.bin
+& $py -m esptool --chip esp32s3 --port COM6 -b 921600 write_flash 0x1000000 model_export_5.0-embed\tokenizer.bin
 ```
 
+> 本机 5.0-embed 的烧录、板端验收与对话实测全部用 **COM6**；旧记录里的 COM19/COM20 为历史端口。
 > 偏移量必须与 `partitions.csv` 一致（`model` 0x110000 / `tokdata` 0x1000000），
 > 否则会出现 MMU fault 或读不到模型。也可以直接用一键脚本：
-> `.\flash.ps1 -Port COM20 -EspIdfPath <esp-idf> -ModelDir ..\model_export_4.0-embed`。
-> **不想装 ESP-IDF**：Release 附件 `feng-30m-v4.0-embed-firmware.zip` 已含
+> `.\flash.ps1 -Port COM6 -EspIdfPath <esp-idf> -ModelDir ..\model_export_5.0-embed`。
+> **不想装 ESP-IDF**：Release 附件 `feng-30m-v5.0-embed-firmware.zip` 已含
 > bootloader + 分区表 + app + 模型 + 哈希与烧录命令，esptool 一次烧完。
 > 模型写 15 MB 约需 3.5 分钟（921600 波特率，压缩后约 13 MB）；
 > esptool 报 "port is busy or doesn't exist" 时先检查线/供电。
@@ -195,11 +226,11 @@ $py = "python"        # 换成带 esptool 的解释器（ESP-IDF 自带的那个
 PC 侧测试脚本：
 
 ```powershell
-python scripts\esp32_chat.py    --port COM20 --question "你是谁？"
-python scripts\esp32_multi.py   --port COM20                 # 多轮（默认每题 \reset）
-python scripts\esp32_memory.py  --port COM20 --n 12          # 记忆 12 组
-python scripts\esp32_tool_test.py --port COM20               # 时间/随机数/算式 13 项
-python scripts\esp32_enc_test.py COM20                       # 双编码自检
+python scripts\esp32_chat.py    --port COM6 --question "你是谁？"
+python scripts\esp32_multi.py   --port COM6                 # 多轮（默认每题 \reset）
+python scripts\esp32_memory.py  --port COM6 --n 12          # 记忆 12 组
+python scripts\esp32_tool_test.py --port COM6               # 时间/随机数/算式 13 项
+python scripts\esp32_enc_test.py COM6                       # 双编码自检
 ```
 
 ## 7. 关键参数与调优
@@ -212,11 +243,11 @@ python scripts\esp32_enc_test.py COM20                       # 双编码自检
 | 采样 | 贪心 + 重复惩罚 1.15 + no-repeat 3-gram | `core/feng_sample.c`，与 PC 引擎/套件同口径 |
 | 量化 | Q4 block-64（4.25 bpw） | `board/tools/export_model.py`；改 `QK` 需同步改 C++ 侧 `QK` |
 | 内核 | Q4 查表（256 项浮点 LUT）+ 4 累加器 + 双核分半 + IRAM | 见 `feng_quant.c` / `feng_smp.c` |
-| 速度 | **2.33 tok/s** | 固件统计口径（含 prefill）；短上下文/短回复最佳值，逐 token 随上下文变化 |
+| 速度 | **2.05–2.08 tok/s**（ctx 19–42） | 固件 decode-only 口径（不含 prefill）；旧 2.33 为含 prefill 的 pos/total 旧口径，不可比 |
 | 长上下文 forward | **1.58 s @2048 ctx**（单核 2.20 s，双核按 head 切分 1.39×） | `../logs/board_attn_par_20261018.txt` |
-| 体积 | **282,544 B** | 非热点 `-Os` + 热点 `-O2`；C23 核心 + C++23 驱动约定见根 `../AGENTS.md` |
+| 体积 | **291,312 B** | 非热点 `-Os` + 热点 `-O2`；C23 核心 + C++23 驱动约定见根 `../AGENTS.md` |
 
-## 8. 已验证结果（v3.19-embed + q2/2048，2026-10-05 实机）
+## 8. 已验证结果（v3.19-embed + q2/2048，2026-10-05 实机；历史）
 
 PC 一致性（`model_export_v3_19b6` 实测）：
 
@@ -248,7 +279,7 @@ I (2228) feng: gemv 896x448: 1-core 13186 us | 2-core 6837 us | speedup 1.93x
 | 32 轮连续压测 | **32/32** | `../logs/board_v3_19b6_stress32.txt` |
 | 速度 | **2.26 / 4.62 / 8.05 tok/s**（ctx 19/38/54） | 见`CHANGELOG.md` v3.20 节 |
 | **2026-10-18 复测**（当时固件 280,736 B；2026-10-22 引擎加固后为 281,248 B） | tool **13/13**、记忆 **12/12**、多轮 **10/10**、身份句逐字正确 | `../logs/board_tools_time_rand.txt`、`../logs/board_memory_24.txt` |
-| **2026-10-18 4.0-embed 发布验收** | Q4 27/27 + 4/4、PPL 102.99、留出 200 85、长文 108/128；板端 tool 13/13、记忆 24/24、多轮 10/10 | `../logs/gate_hybrid.txt`、`../eval/ppl_hybrid_B_emb319.json` |
+| **2026-10-18 4.0-embed 发布验收（历史）** | Q4 27/27 + 4/4、PPL 102.99、留出 200 85、长文 108/128；板端 tool 13/13、记忆 24/24、多轮 10/10 | `../logs/gate_hybrid.txt`、`../eval/ppl_hybrid_B_emb319.json` |
 
 历史记录：v3.11/v3.10/v3.7 q2 矩阵 27/27+4/4、v3.6 int8 1.85–1.86 tok/s、
 v3.4 10/10、v3 5 轮 5/5、v2 固件 10/10（各日志见 `../logs/`）。
@@ -256,7 +287,7 @@ v3.4 10/10、v3 5 轮 5/5、v2 固件 10/10（各日志见 `../logs/`）。
 ## 9. 目录与内核结构
 
 ```
-core/                      共享推理核心（严格 C23，board / pc / phone 编同一份源码）
+core/                      共享推理核心（严格 C23，board 与离线验证 pc 编同一份源码）
 ├── feng.h                 模型容器 / 推理 API / KV 模式开关（带 extern "C" 守卫）
 ├── feng_model.c           model.bin 解析、张量定位与边界校验
 ├── feng_quant.c           Q4 查表 / fp16 GEMV（启动期初始化 LUT）
@@ -274,7 +305,8 @@ board/
 │   └── gbk.c / gbk_table.c   串口编码转换（`-DFENG_GBK=ON` 才编）
 ├── tools/export_model.py  HF → model.bin / tokenizer.bin / 参考 logits
 ├── tools/gen_gbk_table.py 生成 GBK 转换表
-├── model_export_4.0-embed/  当前板端权重（model.bin / tokenizer.bin / ref_*）
+├── model_export_5.0-embed/  当前板端权重（model.bin / tokenizer.bin / ref_*；源 v4/hybrid_B_embv5m12）
+├── model_export_4.0-embed/  上一版板端权重（4.0-embed，历史/对照基线）
 ├── flash.ps1              一键烧录（校验大小、偏移、退出码）
 └── partitions.csv / sdkconfig.defaults / CMakeLists.txt
 

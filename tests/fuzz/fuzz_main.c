@@ -191,6 +191,9 @@ static int fuzz_tools(int rounds, char *ans, size_t ans_sz)
     }
     if (feng_time_answer(NULL, ans, (int)ans_sz) != 0) { fprintf(stderr, "[FAIL] time NULL 未拒绝\n"); fails++; }
     if (feng_random_answer(NULL, ans, (int)ans_sz) != 0) { fprintf(stderr, "[FAIL] random NULL 未拒绝\n"); fails++; }
+    if (feng_mem_learn(NULL) != 0) { fprintf(stderr, "[FAIL] mem learn NULL 未拒绝\n"); fails++; }
+    if (feng_mem_answer(NULL, ans, (int)ans_sz) != 0) { fprintf(stderr, "[FAIL] mem answer NULL 未拒绝\n"); fails++; }
+    if (feng_mem_answer("你是谁", NULL, (int)ans_sz) != 0) { fprintf(stderr, "[FAIL] mem answer 输出 NULL 未拒绝\n"); fails++; }
     return fails;
 }
 
@@ -305,6 +308,19 @@ static int fuzz_model(int rounds)
             fprintf(stderr, "[FAIL] 种子模型不合法（fuzz 未覆盖张量绑定）\n");
             fails++;
         }
+    }
+    {   /* fp16 张量禁止奇地址：ARM/Xtensa 的 uint16_t* 读取会触发未对齐访问 */
+        uint8_t *odd = (uint8_t *)malloc(seed_len);
+        if (!odd) { fprintf(stderr, "[FAIL] oom\n"); free(seed); return fails + 1; }
+        memcpy(odd, seed, seed_len);
+        put64(odd + 44 + 52, (uint64_t)(44 + (2 + 11) * 68 + 1));
+        feng_model_t m;
+        memset(&m, 0, sizeof(m));
+        if (feng_model_init(&m, odd, seed_len) == 0) {
+            fprintf(stderr, "[FAIL] 奇地址 fp16 张量被接受\n");
+            fails++;
+        }
+        free(odd);
     }
     const int structured = rounds < 1000 ? rounds : 1000;   /* 每次可能打印库内诊断，别刷屏 */
     for (int i = 0; i < structured; i++) {

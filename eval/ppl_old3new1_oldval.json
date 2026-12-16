@@ -1,0 +1,11 @@
+{
+ "model": "E:\\feng-30m\\v4\\old3new1_patch",
+ "data": "data\\v4_val.oldteacher_20261017.jsonl",
+ "samples": 689,
+ "assistant_tokens": 62366,
+ "all_tokens": 86101,
+ "nll_assistant": 244721.8226646334,
+ "nll_all": 362049.8601760864,
+ "ppl_assistant": 50.60053439769108,
+ "ppl_all": 67.01682658514328
+}

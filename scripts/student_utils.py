@@ -22,9 +22,22 @@ def chunked_lm_loss(model, input_ids, labels, chunk=512, head_weight=None):
         return F.cross_entropy(logits.float().view(-1, V), lab.reshape(-1),
                                ignore_index=-100, reduction="sum") / denom
 
-    losses = []
+    # 在 CPU 上先筛掉整块无监督的区间，避免为它们计算 lm_head/CE。
+    # 标签副本只用于分块判定；total_sup 仍保留原来的设备端归约语义。
+    labels_cpu = labels.detach().cpu()
+    chunks = []
     for c0 in range(0, S, chunk):
         c1 = min(S, c0 + chunk)
+        if (labels_cpu[:, c0:c1] != -100).any().item():
+            chunks.append((c0, c1))
+
+    if not chunks:
+        # 全 -100 时仍要得到可反向传播的零 loss；分别挂住 hidden 与输出权重，
+        # 但不做 lm_head/CE。取权重首元素只是零梯度图，不额外复制整份权重。
+        return hidden.sum(dtype=torch.float32) * 0.0 + weight.reshape(-1)[0].float() * 0.0
+
+    losses = []
+    for c0, c1 in chunks:
         losses.append(checkpoint(part, hidden[:, c0:c1], labels[:, c0:c1], weight, total_sup,
                                  use_reentrant=False))
     return sum(losses)

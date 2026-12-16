@@ -1,0 +1,106 @@
+[00:38:58] === retrieval 4096: 800 samples | init v4\sft_qwen4\final | 2x4 | 200 steps | 2 epoch(s) | lr 1.5e-05 ===
+Loading weights:   0%|          | 0/123 [00:00<?, ?it/s]Loading weights: 100%|██████████| 123/123 [00:00<00:00, 1540.72it/s]
+[00:39:18] [retr4096] step 5/200 loss 0.3632 lr 7.50e-06 gnorm 14.48 8,173 tok/s 0.3min peak 3.13GiB
+[00:39:22] [retr4096] step 10/200 loss 0.6836 lr 1.50e-05 gnorm 60.89 13,777 tok/s 0.4min peak 3.13GiB
+[00:39:26] [retr4096] step 15/200 loss 0.4837 lr 1.50e-05 gnorm 17.02 17,871 tok/s 0.5min peak 3.13GiB
+[00:39:30] [retr4096] step 20/200 loss 0.5216 lr 1.49e-05 gnorm 14.26 20,976 tok/s 0.5min peak 3.13GiB
+[00:39:33] [retr4096] step 25/200 loss 1.0074 lr 1.48e-05 gnorm 30.60 23,411 tok/s 0.6min peak 3.13GiB
+[00:39:37] [retr4096] step 30/200 loss 0.4765 lr 1.46e-05 gnorm 10.86 25,381 tok/s 0.6min peak 3.13GiB
+[00:39:41] [retr4096] step 35/200 loss 0.4189 lr 1.44e-05 gnorm 6.03 27,016 tok/s 0.7min peak 3.13GiB
+[00:39:45] [retr4096] step 40/200 loss 0.2850 lr 1.42e-05 gnorm 6.98 28,364 tok/s 0.8min peak 3.13GiB
+[00:39:48] [retr4096] step 45/200 loss 0.8086 lr 1.39e-05 gnorm 15.39 29,533 tok/s 0.8min peak 3.13GiB
+[00:39:52] [retr4096] step 50/200 loss 0.3456 lr 1.36e-05 gnorm 12.68 30,595 tok/s 0.9min peak 3.13GiB
+[00:39:55] [retr4096] step 55/200 loss 0.4535 lr 1.32e-05 gnorm 14.96 31,542 tok/s 1.0min peak 3.13GiB
+[00:39:59] [retr4096] step 60/200 loss 0.5648 lr 1.28e-05 gnorm 9.87 32,375 tok/s 1.0min peak 3.13GiB
+[00:40:03] [retr4096] step 65/200 loss 0.2722 lr 1.24e-05 gnorm 8.51 33,111 tok/s 1.1min peak 3.13GiB
+[00:40:06] [retr4096] step 70/200 loss 0.0980 lr 1.19e-05 gnorm 10.00 33,768 tok/s 1.1min peak 3.13GiB
+[00:40:10] [retr4096] step 75/200 loss 0.2304 lr 1.15e-05 gnorm 3.93 34,365 tok/s 1.2min peak 3.13GiB
+[00:40:13] [retr4096] step 80/200 loss 0.2457 lr 1.10e-05 gnorm 8.48 34,901 tok/s 1.3min peak 3.13GiB
+[00:40:17] [retr4096] step 85/200 loss 0.1415 lr 1.04e-05 gnorm 13.22 35,349 tok/s 1.3min peak 3.13GiB
+[00:40:21] [retr4096] step 90/200 loss 0.3823 lr 9.91e-06 gnorm 14.69 35,745 tok/s 1.4min peak 3.13GiB
+[00:40:25] [retr4096] step 95/200 loss 0.2698 lr 9.36e-06 gnorm 4.80 36,113 tok/s 1.4min peak 3.13GiB
+[00:40:28] [retr4096] step 100/200 loss 0.3248 lr 8.81e-06 gnorm 7.02 36,451 tok/s 1.5min peak 3.13GiB
+[00:40:32] [retr4096] step 105/200 loss 0.6940 lr 8.25e-06 gnorm 16.69 36,744 tok/s 1.6min peak 3.13GiB
+[00:40:36] [retr4096] step 110/200 loss 0.2388 lr 7.69e-06 gnorm 6.91 37,019 tok/s 1.6min peak 3.13GiB
+[00:40:39] [retr4096] step 115/200 loss 0.4466 lr 7.14e-06 gnorm 6.77 37,269 tok/s 1.7min peak 3.13GiB
+[00:40:43] [retr4096] step 120/200 loss 0.2519 lr 6.59e-06 gnorm 4.27 37,514 tok/s 1.7min peak 3.13GiB
+[00:40:47] [retr4096] step 125/200 loss 0.2381 lr 6.06e-06 gnorm 5.49 37,735 tok/s 1.8min peak 3.13GiB
+[00:40:51] [retr4096] step 130/200 loss 0.2589 lr 5.54e-06 gnorm 17.61 37,969 tok/s 1.9min peak 3.13GiB
+[00:40:54] [retr4096] step 135/200 loss 0.0514 lr 5.04e-06 gnorm 2.61 38,195 tok/s 1.9min peak 3.13GiB
+[00:40:58] [retr4096] step 140/200 loss 0.6572 lr 4.56e-06 gnorm 13.51 38,411 tok/s 2.0min peak 3.13GiB
+[00:41:01] [retr4096] step 145/200 loss 0.4387 lr 4.10e-06 gnorm 8.34 38,619 tok/s 2.1min peak 3.13GiB
+[00:41:05] [retr4096] step 150/200 loss 0.3206 lr 3.68e-06 gnorm 8.25 38,804 tok/s 2.1min peak 3.13GiB
+[00:41:09] [retr4096] step 155/200 loss 0.3309 lr 3.28e-06 gnorm 13.38 38,980 tok/s 2.2min peak 3.13GiB
+[00:41:12] [retr4096] step 160/200 loss 0.1696 lr 2.92e-06 gnorm 4.62 39,150 tok/s 2.2min peak 3.13GiB
+[00:41:16] [retr4096] step 165/200 loss 0.4296 lr 2.60e-06 gnorm 15.17 39,301 tok/s 2.3min peak 3.13GiB
+[00:41:20] [retr4096] step 170/200 loss 0.0325 lr 2.31e-06 gnorm 1.67 39,416 tok/s 2.4min peak 3.13GiB
+[00:41:23] [retr4096] step 175/200 loss 0.2739 lr 2.07e-06 gnorm 8.95 39,532 tok/s 2.4min peak 3.13GiB
+[00:41:27] [retr4096] step 180/200 loss 0.1139 lr 1.87e-06 gnorm 3.54 39,642 tok/s 2.5min peak 3.13GiB
+[00:41:31] [retr4096] step 185/200 loss 0.1145 lr 1.71e-06 gnorm 2.95 39,752 tok/s 2.5min peak 3.13GiB
+[00:41:35] [retr4096] step 190/200 loss 0.3957 lr 1.59e-06 gnorm 7.09 39,850 tok/s 2.6min peak 3.13GiB
+[00:41:38] [retr4096] step 195/200 loss 0.1161 lr 1.52e-06 gnorm 3.30 39,953 tok/s 2.7min peak 3.13GiB
+[00:41:42] [retr4096] step 200/200 loss 0.2458 lr 1.50e-06 gnorm 5.71 40,050 tok/s 2.7min peak 3.13GiB
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  9.58it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  9.58it/s]
+[00:41:42] saved -> v4\retr_qwen4\ctx4096\final (loss 0.2458)
+[00:41:42] === retrieval 8192: 400 samples | init v4\retr_qwen4\ctx4096\final | 2x4 | 100 steps | 2 epoch(s) | lr 1.2e-05 ===
+Loading weights:   0%|          | 0/123 [00:00<?, ?it/s]Loading weights: 100%|██████████| 123/123 [00:00<00:00, 1283.05it/s]
+[00:41:53] [retr8192] step 5/100 loss 0.4465 lr 6.00e-06 gnorm 15.91 29,643 tok/s 0.2min peak 5.51GiB
+[00:42:04] [retr8192] step 10/100 loss 0.4164 lr 1.20e-05 gnorm 7.80 29,965 tok/s 0.4min peak 5.51GiB
+[00:42:15] [retr8192] step 15/100 loss 0.0633 lr 1.19e-05 gnorm 3.18 30,072 tok/s 0.5min peak 5.51GiB
+[00:42:26] [retr8192] step 20/100 loss 0.2070 lr 1.17e-05 gnorm 7.80 29,923 tok/s 0.7min peak 5.51GiB
+[00:42:37] [retr8192] step 25/100 loss 0.1315 lr 1.13e-05 gnorm 7.36 29,800 tok/s 0.9min peak 5.51GiB
+[00:42:48] [retr8192] step 30/100 loss 0.2508 lr 1.07e-05 gnorm 10.68 29,751 tok/s 1.1min peak 5.51GiB
+[00:42:59] [retr8192] step 35/100 loss 0.3318 lr 1.01e-05 gnorm 13.55 29,842 tok/s 1.3min peak 5.51GiB
+[00:43:10] [retr8192] step 40/100 loss 0.1313 lr 9.30e-06 gnorm 10.11 29,919 tok/s 1.5min peak 5.51GiB
+[00:43:21] [retr8192] step 45/100 loss 0.3907 lr 8.45e-06 gnorm 19.64 29,913 tok/s 1.6min peak 5.51GiB
+[00:43:32] [retr8192] step 50/100 loss 0.2245 lr 7.54e-06 gnorm 7.79 29,876 tok/s 1.8min peak 5.51GiB
+[00:43:43] [retr8192] step 55/100 loss 0.1278 lr 6.60e-06 gnorm 6.17 29,846 tok/s 2.0min peak 5.51GiB
+[00:43:54] [retr8192] step 60/100 loss 0.3128 lr 5.66e-06 gnorm 17.51 29,859 tok/s 2.2min peak 5.51GiB
+[00:44:05] [retr8192] step 65/100 loss 0.4332 lr 4.75e-06 gnorm 7.36 29,902 tok/s 2.4min peak 5.51GiB
+[00:44:16] [retr8192] step 70/100 loss 0.2827 lr 3.90e-06 gnorm 8.18 29,930 tok/s 2.6min peak 5.51GiB
+[00:44:27] [retr8192] step 75/100 loss 0.1028 lr 3.13e-06 gnorm 2.86 29,904 tok/s 2.7min peak 5.51GiB
+[00:44:38] [retr8192] step 80/100 loss 0.1458 lr 2.46e-06 gnorm 9.67 29,882 tok/s 2.9min peak 5.51GiB
+[00:44:49] [retr8192] step 85/100 loss 0.4278 lr 1.92e-06 gnorm 13.56 29,867 tok/s 3.1min peak 5.51GiB
+[00:45:00] [retr8192] step 90/100 loss 0.1399 lr 1.53e-06 gnorm 5.11 29,898 tok/s 3.3min peak 5.51GiB
+[00:45:10] [retr8192] step 95/100 loss 0.0393 lr 1.28e-06 gnorm 1.27 29,927 tok/s 3.5min peak 5.51GiB
+[00:45:21] [retr8192] step 100/100 loss 0.0823 lr 1.20e-06 gnorm 4.30 29,924 tok/s 3.6min peak 5.51GiB
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  9.06it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  9.06it/s]
+[00:45:21] saved -> v4\retr_qwen4\ctx8192\final (loss 0.0823)
+[00:45:22] === retrieval 16384: 200 samples | init v4\retr_qwen4\ctx8192\final | 1x4 | 100 steps | 2 epoch(s) | lr 9e-06 ===
+Loading weights:   0%|          | 0/123 [00:00<?, ?it/s]Loading weights: 100%|██████████| 123/123 [00:00<00:00, 2042.24it/s]
+[00:45:39] [retr16384] step 5/100 loss 0.0328 lr 4.50e-06 gnorm 3.28 19,328 tok/s 0.3min peak 5.51GiB
+[00:45:55] [retr16384] step 10/100 loss 0.3487 lr 9.00e-06 gnorm 15.45 19,469 tok/s 0.6min peak 5.51GiB
+[00:46:12] [retr16384] step 15/100 loss 0.0310 lr 8.94e-06 gnorm 2.31 19,642 tok/s 0.8min peak 5.51GiB
+[00:46:28] [retr16384] step 20/100 loss 0.3316 lr 8.76e-06 gnorm 24.70 19,730 tok/s 1.1min peak 5.51GiB
+[00:46:44] [retr16384] step 25/100 loss 0.0511 lr 8.46e-06 gnorm 7.10 19,788 tok/s 1.4min peak 5.51GiB
+[00:47:01] [retr16384] step 30/100 loss 0.3168 lr 8.05e-06 gnorm 15.00 19,823 tok/s 1.7min peak 5.51GiB
+[00:47:17] [retr16384] step 35/100 loss 0.3911 lr 7.55e-06 gnorm 47.27 19,831 tok/s 1.9min peak 5.51GiB
+[00:47:34] [retr16384] step 40/100 loss 0.3740 lr 6.98e-06 gnorm 13.10 19,764 tok/s 2.2min peak 5.51GiB
+[00:47:51] [retr16384] step 45/100 loss 0.4148 lr 6.34e-06 gnorm 85.67 19,733 tok/s 2.5min peak 5.51GiB
+[00:48:07] [retr16384] step 50/100 loss 0.6842 lr 5.65e-06 gnorm 11.04 19,761 tok/s 2.8min peak 5.51GiB
+[00:48:24] [retr16384] step 55/100 loss 0.0078 lr 4.95e-06 gnorm 0.52 19,753 tok/s 3.0min peak 5.51GiB
+[00:48:41] [retr16384] step 60/100 loss 0.4915 lr 4.25e-06 gnorm 21.24 19,723 tok/s 3.3min peak 5.51GiB
+[00:48:58] [retr16384] step 65/100 loss 0.1247 lr 3.56e-06 gnorm 8.91 19,725 tok/s 3.6min peak 5.51GiB
+[00:49:14] [retr16384] step 70/100 loss 0.2985 lr 2.93e-06 gnorm 21.72 19,746 tok/s 3.9min peak 5.51GiB
+[00:49:31] [retr16384] step 75/100 loss 0.2897 lr 2.35e-06 gnorm 9.96 19,723 tok/s 4.2min peak 5.51GiB
+[00:49:48] [retr16384] step 80/100 loss 0.1858 lr 1.85e-06 gnorm 7.55 19,705 tok/s 4.4min peak 5.51GiB
+[00:50:04] [retr16384] step 85/100 loss 0.3778 lr 1.44e-06 gnorm 13.28 19,722 tok/s 4.7min peak 5.51GiB
+[00:50:21] [retr16384] step 90/100 loss 0.1191 lr 1.14e-06 gnorm 7.46 19,725 tok/s 5.0min peak 5.51GiB
+[00:50:38] [retr16384] step 95/100 loss 0.0128 lr 9.62e-07 gnorm 0.78 19,708 tok/s 5.3min peak 5.51GiB
+[00:50:54] [retr16384] step 100/100 loss 0.3185 lr 9.00e-07 gnorm 23.09 19,704 tok/s 5.5min peak 5.51GiB
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 10.72it/s]
+[00:50:54] saved -> v4\retr_qwen4\ctx16384\final (loss 0.3185)
+[00:50:54] === retrieval 32768: 80 samples | init v4\retr_qwen4\ctx16384\final | 1x4 | 40 steps | 2 epoch(s) | lr 6e-06 ===
+Loading weights:   0%|          | 0/123 [00:00<?, ?it/s]Loading weights: 100%|██████████| 123/123 [00:00<00:00, 1994.28it/s]
+[00:51:50] [retr32768] step 5/40 loss 0.5631 lr 3.00e-06 gnorm 30.57 11,882 tok/s 0.9min peak 10.28GiB
+[00:52:45] [retr32768] step 10/40 loss 0.0442 lr 6.00e-06 gnorm 4.69 11,898 tok/s 1.8min peak 10.28GiB
+[00:53:40] [retr32768] step 15/40 loss 0.0099 lr 5.64e-06 gnorm 1.27 11,912 tok/s 2.8min peak 10.28GiB
+[00:54:35] [retr32768] step 20/40 loss 0.2929 lr 4.65e-06 gnorm 10.96 11,916 tok/s 3.7min peak 10.28GiB
+[00:55:29] [retr32768] step 25/40 loss 0.0225 lr 3.30e-06 gnorm 3.28 11,920 tok/s 4.6min peak 10.28GiB
+[00:56:24] [retr32768] step 30/40 loss 0.6584 lr 1.95e-06 gnorm 22.67 11,921 tok/s 5.5min peak 10.28GiB
+[00:57:19] [retr32768] step 35/40 loss 0.0257 lr 9.62e-07 gnorm 4.68 11,923 tok/s 6.4min peak 10.28GiB
+[00:58:14] [retr32768] step 40/40 loss 1.8126 lr 6.00e-07 gnorm 35.63 11,922 tok/s 7.3min peak 10.28GiB
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 11.15it/s]
+[00:58:14] saved -> v4\retr_qwen4\ctx32768\final (loss 1.8126)
+[00:58:14] retrieval SFT done -> v4\retr_qwen4\ctx32768\final
+exit=0 at 2026/12/16 ����  0:58:16.02 

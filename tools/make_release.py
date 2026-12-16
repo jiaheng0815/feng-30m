@@ -1,14 +1,14 @@
 #!/usr/bin/env python
 """打 feng-30m 的 Release 包（四个 zip）。
 
-    python tools\\make_release.py --tag v4.0 --dist dist
+    python tools\\make_release.py --tag v5.0 --dist dist
 
 产物（与 docs/USAGE.md §1 的结构一致）：
 
-    feng-30m-v4.0-release.zip          PC：HF fp32 权重 + 蒸馏数据集
-    feng-30m-v4.0-engine.zip           引擎源码：严格 C23 核心 + C++23 PC 驱动 + 板端
-    feng-30m-v4.0-embed-release.zip    板端权重：Q4+q2 双 QAT 的 model.bin / tokenizer.bin
-    feng-30m-v4.0-embed-firmware.zip   板端一包到底：预编译固件 + 模型 + 烧录说明
+    feng-30m-v5.0-release.zip          PC：HF fp32 权重 + 蒸馏数据集
+    feng-30m-v5.0-engine.zip           引擎源码：严格 C23 核心 + C++23 PC 驱动 + 板端
+    feng-30m-v5.0-embed-release.zip    板端权重：Q4 的 model.bin / tokenizer.bin
+    feng-30m-v5.0-embed-firmware.zip   板端一包到底：预编译固件 + 模型 + 烧录说明
 
 为什么不用 `Compress-Archive`：它在 Windows PowerShell 5.1 上；这个脚本用标准库
 `zipfile`，任何平台都能跑，而且**写死时间戳**——同样的输入打出**逐字节相同**的
@@ -22,6 +22,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
+import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -41,13 +44,14 @@ def pc_files(version: str, hf_dir: Path) -> list[tuple[Path, str]]:
     out: list[tuple[Path, str]] = [
         (ROOT / "docs" / "USAGE.md", "USAGE.md"),
         (ROOT / "LICENSE", "LICENSE"),
-        (ROOT / "v4" / "base" / "MODEL_CARD.md", "MODEL_CARD.md"),
+        (ROOT / "v5" / "MODEL_CARD.md", "MODEL_CARD.md"),
     ]
     for f in sorted(hf_dir.iterdir()):
         if f.is_file() and f.name != "MODEL_CARD.md":
             out.append((f, f"weights/hf/{f.name}"))
-    # 只放教师蒸馏数据（提示词 + 教师输出）
+    # 只放教师蒸馏数据（提示词 + 教师输出）：旧 4.0 教师 + v5 重训用的 Qwen4 教师
     out.append((ROOT / "data" / "v4_teacher.jsonl", "datasets/v4_teacher.jsonl"))
+    out.append((ROOT / "data" / "qwen4_teacher.jsonl", "datasets/qwen4_teacher.jsonl"))
     return out
 
 
@@ -71,9 +75,11 @@ def engine_files() -> list[tuple[Path, str]]:
     add_dir(ROOT / "pc", "pc", ("*.cpp", "*.cu", "*.h", "*.ps1", "*.py", "*.txt"))
     add_dir(ROOT / "board" / "main", "board/main", ("*.c", "*.h", "*.S", "CMakeLists.txt"))
     add_dir(ROOT / "board" / "tools", "board/tools", ("*.py",))
-    # 板端顶层 CMakeLists 是 idf.py 的入口：漏了它，解压后的引擎包没法按说明重建
-    # 固件（A46）。
     add_dir(ROOT / "board", "board", ("CMakeLists.txt", "partitions.csv", "sdkconfig*", "flash.ps1"))
+    add_dir(ROOT / "tests", "tests", ("**/*.py", "**/*.cpp", "**/*.sh", "**/*.md"))
+    add_dir(ROOT / "tools", "tools",
+            ("check_*.py", "verify_weights.py", "gen_compile_commands.py", "make_release.py"))
+    out.append((ROOT / ".github" / "workflows" / "ci.yml", ".github/workflows/ci.yml"))
     return out
 
 
@@ -124,14 +130,14 @@ feng-30m {version} 板端烧录说明
 
 二、烧录（只需 esptool，不用装 ESP-IDF）
 ---------------------------------------
-  python -m esptool --chip esp32s3 --port COM20 -b 921600 write_flash \\
+  python -m esptool --chip esp32s3 --port COM6 -b 921600 write_flash \\
       0x0      firmware/bootloader.bin \\
       0x8000   firmware/partition-table.bin \\
       0x10000  firmware/feng_30m.bin \\
       0x110000 model/model.bin \\
       0x1000000 model/tokenizer.bin
 
-COM20 换成你自己的串口。若烧录中断，按住 BOOT 再点 RST 进下载模式重来。
+COM6 是本次实测的串口（CH343）；换成你自己的串口即可。若烧录中断，按住 BOOT 再点 RST 进下载模式重来。
 
 三、对话
 --------
@@ -148,21 +154,23 @@ COM20 换成你自己的串口。若烧录中断，按住 BOOT 再点 RST 进下
 def write_zip(path: Path, entries: list[tuple[Path, str]], top: str,
               extra_text: dict[str, str] | None = None) -> tuple[int, int]:
     """entries: [(源文件, 包内相对路径)]；包内一律放在 `top/` 下。"""
-    missing = [str(src) for src, _ in entries if not src.exists()]
+    missing = [str(src) for src, _ in entries if not src.is_file()]
     if missing:
         raise FileNotFoundError("缺文件：\n  " + "\n  ".join(missing))
 
     path.parent.mkdir(parents=True, exist_ok=True)
     total = 0
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for src, rel in entries:
             arc = f"{top}/{rel}"
             zi = zipfile.ZipInfo(arc, date_time=FIXED_TIME)
-            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.compress_type = (zipfile.ZIP_STORED
+                                if src.suffix.lower() in (".bin", ".safetensors")
+                                else zipfile.ZIP_DEFLATED)
             zi.external_attr = 0o644 << 16
-            data = src.read_bytes()
-            z.writestr(zi, data)
-            total += len(data)
+            with src.open("rb") as rf, z.open(zi, "w", force_zip64=True) as wf:
+                shutil.copyfileobj(rf, wf, length=1 << 20)
+            total += src.stat().st_size
         for rel, text in (extra_text or {}).items():
             zi = zipfile.ZipInfo(f"{top}/{rel}", date_time=FIXED_TIME)
             zi.compress_type = zipfile.ZIP_DEFLATED
@@ -187,15 +195,20 @@ def manifest_text(entries: list[tuple[Path, str]]) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--tag", default="v4.0", help="版本号，用于包名与包内顶层目录")
-    ap.add_argument("--hf", default="v4/patch_name_e5_lr5e-6",
+    ap.add_argument("--tag", default="v5.0", help="版本号，用于包名与包内顶层目录")
+    ap.add_argument("--hf", default="v5/5.0",
                     help="HF 格式权重目录（PC 最终模型）")
-    ap.add_argument("--esp", default="board/model_export_4.0-embed",
+    ap.add_argument("--esp", default="board/model_export_5.0-embed",
                     help="板端导出目录（model.bin / tokenizer.bin）")
     ap.add_argument("--dist", default="dist", help="zip 输出目录")
     ap.add_argument("--allow-stale-firmware", action="store_true",
                     help="允许 board/build 里的固件比源码旧（默认拒绝，避免发旧二进制）")
     a = ap.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", a.tag):
+        ap.error("--tag 只能含字母、数字、点、下划线、连字符，且不能以连字符开头")
+
+    subprocess.run([sys.executable, "tools/verify_weights.py", "--strict"],
+                   cwd=ROOT, check=True)
 
     hf_dir = (ROOT / a.hf).resolve()
     export_dir = (ROOT / a.esp).resolve()
@@ -204,22 +217,28 @@ def main() -> int:
 
     model = export_dir / "model.bin"
     tok = export_dir / "tokenizer.bin"
-    if not model.exists() or not tok.exists():
-        raise SystemExit(f"缺 {model} / {tok}")
+    if not model.is_file() or model.stat().st_size == 0:
+        raise SystemExit(f"model.bin 缺失或为空：{model}")
+    if not tok.is_file() or tok.stat().st_size == 0:
+        raise SystemExit(f"tokenizer.bin 缺失或为空：{tok}")
     if model.stat().st_size > 0xEF0000:
         raise SystemExit(f"model.bin {model.stat().st_size} B 超过 model 分区 0xEF0000")
     if tok.stat().st_size > 0x80000:
         raise SystemExit(f"tokenizer.bin {tok.stat().st_size} B 超过 tokdata 分区 0x80000")
 
     fw = ROOT / "board" / "build" / "feng_30m.bin"
-    if fw.exists():
-        newest = max([p.stat().st_mtime for d in (ROOT / "core", ROOT / "board" / "main")
-                      for p in d.rglob("*") if p.is_file() and p.suffix in (".c", ".h", ".S", ".txt")] +
-                     [p.stat().st_mtime for p in (ROOT / "pc").glob("*.cpp")] + [0])
-        if fw.stat().st_mtime < newest and not a.allow_stale_firmware:
-            raise SystemExit("board/build/feng_30m.bin 比源码旧；先 idf.py build，"
-                             "或显式加 --allow-stale-firmware")
-
+    if not fw.is_file() or fw.stat().st_size == 0:
+        raise SystemExit("board/build/feng_30m.bin 缺失或为空；先执行 idf.py build")
+    firmware_inputs = [p for d in (ROOT / "core", ROOT / "board" / "main")
+                       for p in d.rglob("*")
+                       if p.is_file() and p.suffix in (".c", ".h", ".S")]
+    firmware_inputs += [p for p in (ROOT / "board").glob("*")
+                        if p.is_file() and (p.suffix in (".txt", ".csv")
+                                            or p.name.startswith("sdkconfig"))]
+    newest = max((p.stat().st_mtime for p in firmware_inputs), default=0)
+    if fw.stat().st_mtime < newest and not a.allow_stale_firmware:
+        raise SystemExit("board/build/feng_30m.bin 比源码旧；先 idf.py build，"
+                         "或显式加 --allow-stale-firmware")
 
     jobs = [
         (f"feng-30m-{a.tag}-release.zip", f"feng-30m-{a.tag}",

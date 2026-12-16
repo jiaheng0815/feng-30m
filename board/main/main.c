@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>   /* C 里 va_start/va_end 必须显式包含（C++ 是由 <cstdio> 间接带进来的） */
+#include <errno.h>
+#include <limits.h>
 #include <string.h>
 
 #include "esp_chip_info.h"
@@ -117,6 +119,12 @@ static int line_may_forget(const char *s)
 #endif
 #ifndef FENG_BENCH_CTX
 #define FENG_BENCH_CTX 0
+#endif
+/* PSRAM 顺序读带宽探针（-DFENG_BENCH_PSRAM=1）：与 flash mmap stream read 同一
+ * 测法（步长 64B 读字节 + 累加），两个数字直接可比——用来判断「权重/KV 靠
+ * PSRAM 提速」这条路的可行性（flash XIP 基线实测 108 MB/s @ 120MHz OPI）。 */
+#ifndef FENG_BENCH_PSRAM
+#define FENG_BENCH_PSRAM 0
 #endif
 /* 串口 GBK 转码：默认不编（省 46 KB 映射表），实现见 gbk.c 的 #if FENG_GBK。
  * 由 main/CMakeLists.txt 的 FENG_GBK 选项控制（默认 OFF，需要就 -DFENG_GBK=ON）。 */
@@ -322,6 +330,29 @@ static void log_mem(const char *stage)
 
 static void bench_gemv(void);
 
+#if FENG_BENCH_PSRAM
+/* PSRAM 顺序读带宽探针：放在 KV 分配之前（此时 PSRAM 还有 ~16.5MB 空闲），
+ * 8MB 缓冲测完即释放，不影响发布固件的内存账。 */
+static void bench_psram(void)
+{
+    const size_t n = 8u * 1024u * 1024u;
+    uint8_t *buf = (uint8_t *)heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    if (!buf) {
+        ESP_LOGW(TAG, "psram bench: 8MB alloc failed");
+        return;
+    }
+    memset(buf, 0xA5, n);
+    volatile uint32_t acc = 0;
+    const int64_t t0 = esp_timer_get_time();
+    for (size_t i = 0; i < n; i += 64) acc += buf[i];
+    const int64_t dt = esp_timer_get_time() - t0;
+    ESP_LOGI(TAG, "psram stream read: %u KB in %lld ms -> %.1f MB/s (checksum %u)",
+             (unsigned)(n / 1024), dt / 1000, (double)n / (double)dt * 1.0,
+             (unsigned)acc);
+    free(buf);
+}
+#endif /* FENG_BENCH_PSRAM */
+
 static void setup_model(void)
 {
     const esp_partition_t *mp = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
@@ -348,6 +379,9 @@ static void setup_model(void)
                  (unsigned)(n / 1024), dt / 1000, (double)n / (double)dt * 1.0,
                  (unsigned)acc);
     }
+#if FENG_BENCH_PSRAM
+    bench_psram();
+#endif
     const int rc = feng_model_init(&s_model, ptr, (size_t)mp->size);
     if (rc != 0) {
         ESP_LOGE(TAG, "model init failed rc=%d", rc);
@@ -422,6 +456,8 @@ static void setup_model(void)
     s_kv.v_scale = NULL;
 #endif
     s_ws.max_ctx = MAX_CTX;
+    s_ws.rope_key_dim = 0;
+    s_ws.rope_key_theta = 0.0f;
     /* 这四个是 GEMV 的**输入**向量（每个权重都要读一遍），放内部 SRAM 避开缓存冲刷；
      * 其余是 GEMV 的输出/中间量（每 token 只写一遍读一遍），留 PSRAM 省内部 RAM。 */
     s_ws.x = iram_alloc_f32(hidden);
@@ -798,8 +834,12 @@ void app_main(void)
                     out_printf("memory: %s\n", snap);
                 }
             } else if (cmd_is(line, "\\settime")) {
-                const long long e = atoll(line + 8);
-                if (e > 1600000000LL) {
+                char *end = NULL;
+                errno = 0;
+                const long long e = strtoll(line + 8, &end, 10);
+                const long long max_epoch = 253402271999LL;  /* UTC+8 的 9999-12-31 边界 */
+                if (errno == 0 && end != line + 8 && *end == '\0' &&
+                    e > 1600000000LL && e <= max_epoch) {
                     s_epoch_base = e;
                     s_time_base_us = esp_timer_get_time();
                     s_time_synced = 1;

@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
+#include <errno.h>
 #include <chrono>
 
 #include "feng.h"
@@ -19,15 +21,32 @@ static void *xmalloc(size_t n)
 static unsigned char *read_file(const char *path, size_t *len)
 {
     FILE *f = fopen(path, "rb");
-    if (!f) { fprintf(stderr, "cannot open %s\n", path); exit(1); }
-    fseek(f, 0, SEEK_END);
-    const long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    unsigned char *buf = (unsigned char *)xmalloc((size_t)n);
-    if (fread(buf, 1, (size_t)n, f) != (size_t)n) { fprintf(stderr, "short read\n"); exit(1); }
-    fclose(f);
-    *len = (size_t)n;
+    if (!f) { fprintf(stderr, "无法打开文件：%s\n", path); exit(1); }
+    unsigned char *buf = NULL;
+    long n = -1;
+    size_t size = 0;
+    const char *error = NULL;
+    if (fseek(f, 0, SEEK_END) != 0) { error = "fseek(SEEK_END) 失败"; goto fail; }
+    n = ftell(f);
+    if (n < 0 || (uintmax_t)n > (uintmax_t)SIZE_MAX - 1u) {
+        error = "文件长度无效或超出可分配范围";
+        goto fail;
+    }
+    size = (size_t)n;
+    if (fseek(f, 0, SEEK_SET) != 0) { error = "fseek(SEEK_SET) 失败"; goto fail; }
+    buf = (unsigned char *)malloc(size + 1);
+    if (!buf) { error = "文件缓冲分配失败"; goto fail; }
+    if (fread(buf, 1, size, f) != size) { error = "文件读取不完整"; goto fail; }
+    buf[size] = 0;
+    if (fclose(f) != 0) { f = NULL; error = "fclose 失败"; goto fail; }
+    f = NULL;
+    *len = size;
     return buf;
+fail:
+    fprintf(stderr, "%s：%s\n", error, path);
+    free(buf);
+    if (f && fclose(f) != 0) fprintf(stderr, "关闭文件失败：%s\n", path);
+    exit(1);
 }
 
 static double now_s(void)
@@ -40,7 +59,20 @@ int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : "..\\model_export_planA3b";
     const char *question = argc > 2 ? argv[2] : "你好";
-    const int n_gen = argc > 3 ? atoi(argv[3]) : 32;
+    const int ctx = 512;
+    int n_gen = 32;
+    if (argc > 3) {
+        const char *arg = argv[3];
+        char *end = NULL;
+        errno = 0;
+        const long value = strtol(arg, &end, 10);
+        if (*arg < '0' || *arg > '9' || errno != 0 || end == arg || *end != '\0' ||
+            value < 0 || value > ctx) {
+            fprintf(stderr, "生成 token 数必须是 0..%d 的十进制整数\n", ctx);
+            return 1;
+        }
+        n_gen = (int)value;
+    }
     char path[512];
     size_t mlen = 0, tlen = 0;
     snprintf(path, sizeof(path), "%s/model.bin", dir);
@@ -61,11 +93,15 @@ int main(int argc, char **argv)
     snprintf(text, sizeof(text), "<|im_start|>user\n%s<|im_end|>\n<|im_start|>assistant\n", question);
     int ids[1024];
     const int np = feng_tok_encode(&tok, text, ids, 1024);
+    if (np <= 0 || np > ctx || n_gen < 0 || n_gen > ctx - np) {
+        fprintf(stderr, "prompt + 生成长度必须不超过 KV 上下文：%d + %d，ctx=%d\n", np, n_gen, ctx);
+        return 1;
+    }
     printf("prompt \"%s\" -> %d tokens | generating %d tokens (greedy, rep 1.15)\n",
            question, np, n_gen);
 
     feng_kv_t kv = {0};
-    kv.ctx = 512;
+    kv.ctx = ctx;
 #if FENG_KV_INT8 || FENG_KV_Q2
 #if FENG_KV_Q2
     kv.k_cache = xmalloc((size_t)m.hdr.n_layers * kv.ctx * (m.hdr.hidden / 4));
@@ -86,6 +122,8 @@ int main(int argc, char **argv)
     feng_workspace_t ws;
     const int h = m.hdr.hidden, ff = m.hdr.ffn, v = m.hdr.vocab;
     ws.max_ctx = kv.ctx;
+    ws.rope_key_dim = 0;
+    ws.rope_key_theta = 0.0f;
     ws.x = (float *)xmalloc(sizeof(float) * h);
     ws.xn = (float *)xmalloc(sizeof(float) * h);
     ws.q = (float *)xmalloc(sizeof(float) * h);
@@ -103,6 +141,10 @@ int main(int argc, char **argv)
     const double t0 = now_s();
     for (int i = 0; i < np; i++) {             /* prefill：中间 token 跳过 lm head */
         logits = feng_forward_ex(&m, &kv, &ws, ids[i], i, i + 1 == np);
+        if (!logits) {
+            fprintf(stderr, "prefill forward 失败：token=%d pos=%d\n", ids[i], i);
+            return 1;
+        }
     }
     const double t_pre = now_s() - t0;
 
@@ -111,6 +153,10 @@ int main(int argc, char **argv)
     int written = 0;
     const double t1 = now_s();
     for (int n = 0; n < n_gen; n++) {
+        if (!logits) {
+            fprintf(stderr, "decode logits 为空，拒绝进入 argmax\n");
+            return 1;
+        }
         for (int i = 0; i < nh; i++) {
             const int t = hist[i];
             logits[t] = logits[t] > 0 ? logits[t] / 1.15f : logits[t] * 1.15f;
@@ -126,6 +172,10 @@ int main(int argc, char **argv)
         if (nh < 64) hist[nh++] = next_id;
         else { memmove(hist, hist + 1, sizeof(hist) - sizeof(int)); hist[63] = next_id; }
         logits = feng_forward(&m, &kv, &ws, next_id, pos++);
+        if (!logits) {
+            fprintf(stderr, "decode forward 失败：token=%d pos=%d\n", next_id, pos - 1);
+            return 1;
+        }
     }
     const double t2 = now_s() - t1;
     out[written] = 0;

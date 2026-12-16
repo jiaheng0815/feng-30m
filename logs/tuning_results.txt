@@ -1,0 +1,128 @@
+Qwen4 新教师数据学生调优实验记录（2026-12-16，Asia/Singapore）
+基线 = 旧 v4.0 PC 权重 v4/patch_name_e5_lr5e-6；新单训 = v4/patch_qwen4
+
+评测项            old v4.0        new qwen4      soup old75/new25   mix50/50 2ep premix   mix50/50 2ep final   old3new1 final
+h1                18/30           18/30          18/30              19/30                 19/30                18/30
+h2                16/30           14/30          18/30              14/30                 15/30                15/30
+probe42           40/42           40/42          40/42              (停)                  40/42                40/42
+scope             10/10           9/10           10/10              (停)                  10/10                10/10
+identity          12/12           12/12          n/a                12/12                 12/12                12/12
+heldout200        92/200          86/200         90/200             85/200                85/200               88/200
+longctx           103/128         96/128         n/a                n/a                   97/128 (27/30/24/16) 100/128 (27/30/23/20)
+  neg             64/64           64/64          n/a                n/a                   64/64                64/64
+PPL oldval        51.1990         57.8508        n/a                48.7095               49.9959              50.6005
+PPL newval        n/a             73.0190        n/a                n/a                   71.5269              75.8742
+
+说明：
+- soup old50/new50: h1 18/30, h2 15/30, probe 39/42（scope/heldout 未跑完，扫描已杀）。
+- mix 重训流程: v4/base -> v4/mix_sft (73,910 mix, 2ep, 3,080步, 11.46min, val 4.0873)
+  -> v4/mix_retr (检索回放, 32768 final loss 1.8798) -> v4/mix_patch (loss 0.7855)。
+- old3new1 SFT: old×3+new×1 (150,506 行, 1 epoch) 完成 08:01:33，
+  3,136 步 / 35.17 min / val_loss 3.8976（旧 3.9072）/ loss_last 4.041 /
+  peak 12.918 GiB / loss_tokens 14,059,671。
+- old3new1 完整链路: 检索回放 08:01:33→08:20:36 (32768 final loss 1.8888) → 名字补丁
+  08:20:36→08:20:49 → 评测 08:22:40→08:27:12 → 仍未超过旧 v4.0（h2 -1, heldout -4,
+  longctx -3；PPL 好 0.6；h1/probe/scope/identity 持平）。
+- 已构建短答案混合数据 data/old3new_short100_sft.jsonl（old×3 + new 行内最长答案≤100 字，
+  133,011 行 = 114,894 old + 18,117 new；sha256 6388389323dd3bc3e968e329e9ee6768e9108e5eae5ae3124da48f38718bafbf，
+  70,057,684 B），尚未训练。
+- soup old75/mix25（`v4/soup_old75_mix25`，old:v4/patch_name_e5_lr5e-6 ×0.75 + mix:v4/mix_patch ×0.25）：
+  h1 18/30, h2 16/30, probe 40/42, scope 10/10, identity 12/12, heldout200 **94/200**（旧92，+2）,
+  longctx 100/128 (27/30/24/19), neg 64/64, PPL oldval 50.6780（旧51.1990，好0.52）, newval 79.0416。
+  → 比旧：heldout +2，但 longctx -3，h1/h2 等持平；净 -1 题，不算超过。
+- soup old625/mix375（`v4/soup_old625_mix375`，old×0.625 + mix×0.375）：
+  h1 **19/30**（旧18，+1）, h2 16/30, probe 40/42, scope 10/10, identity 12/12, heldout200 92/200,
+  longctx 100/128 (27/30/24/19), neg 64/64, PPL oldval **50.4678**（旧51.1990，好0.73）, newval 77.4940。
+  → 比旧：h1 +1、PPL 变好，但 longctx -3；h2/heldout/其他持平。仍不算全面超过，下一步试检索回放修复长文。
+- soup old50/mix50（`v4/soup_old50_mix50`）：h1 19/30, h2 16/30, heldout200 92/200, longctx 98/128 (27/30/24/17), 负64/64, PPL oldval 50.2955；longctx 更差，淘汰（合计约 287，若 probe/scope/identity 同旧）。
+- soup old875/mix125（`v4/soup_old875_mix125`）：h1 18/30, h2 16/30, heldout200 93/200, longctx 100/128 (27/30/24/19), 负64/64, PPL oldval 50.9237；合计 289（heldout +1, longctx -3），未超过旧，淘汰。
+- soup old75/new25（`v4/soup_old75_new25`，此前只跑了一部分）：h1 18/30, h2 **18/30**, probe 40/42,
+  scope 10/10, identity 12/12, heldout200 90/200, longctx 101/128 (27/30/24/20), 负64/64,
+  PPL oldval 51.7990（旧51.1990，差0.60）, newval 78.6627。→ h2 +2 但 heldout -2、longctx -2、PPL 差；淘汰。
+- 长文修复尝试：从 `v4/soup_old625_mix375` 只做 16384/32768 的检索回放 1 epoch（lr-scale 0.3）→
+  `v4/soup_old625_mix375_retr`；longctx 反降到 100→**91/128** (28/30/24/**11**)，负64/64。
+  短档略好但 32k 崩，说明只训长档/高 lr 不安全，淘汰。
+
+- 目前 soup 候选排名：old v4.0 = 291；old75/mix25 = **290**（heldout 94 +2，longctx 100 -3，PPL 50.6780 好 0.52）；
+  old625/mix375 = 289（h1 19 +1，longctx 100 -3，PPL 50.4678 好 0.73）；old875/mix125 = 289；old50/mix50 = 287。
+  旧 v4.0 仍是当前最高总分。
+- warm-start 实验（从 `v4/patch_name_e5_lr5e-6` 续训 50/50 mix 1 epoch，lr 2e-6）：
+  * 首跑 `v4/warm_mix_sft`（batch24 accum2）显存打满（15.9/16.3 GiB，torch peak 12.92 GiB），
+    step 500 耗 11.7 min；09:04 杀进程改 batch12 accum4，见下。
+  * `v4/warm_mix_b12`（batch12 accum4，等效 batch48 不变）1,540 步 / 6.4 min / peak 6.72 GiB /
+    val_loss 3.8988（旧 3.9072）/ loss_last 4.1363。GPU 186W，正常速度。
+  * **教训：`--batch 24 --accum 2` 在 max-len 1024 下会触发 16GB 卡显存压力而卡顿；`--batch 12 --accum 4` 稳定。**
+  * SFT-only 全评测：h1 18/30、h2 15/30（第29题「谁把你做出来的？」变空/可疑）、probe 40/42、scope 10/10、
+    identity 12/12、heldout200 85/200、PPL oldval **49.3567**（最好）、newval 75.0360。长文未评（未做 retr）。
+    → heldout 85 差太多，warm-start 不可行；淘汰。
+- 下一步：对当前最佳 soup `v4/soup_old75_mix25` 做标准检索回放 2 epoch（全部长度，lr-scale 0.3）→
+  `v4/soup_old75_mix25_retr`，任务 `logs/_run_retr_old75mix.ps1`（09:18:39 启动，bg job pwsh-3359bd5546114cda）。
+  目标：把 longctx 100 修回 103+，同时保住 h1 18/h2 16/heldout 94，总分即可达 293+。
+  完成后自动 eval longctx + h1/h2/heldout200/probe/scope/identity/PPL（输出 `eval/soup_old75_mix25_retr_*`）。
+- 汇总脚本：`logs/_score_table.py`（从 eval JSON 重建全候选总分表；旧基线 291 分）。
+- 标准检索回放 from soup old75/mix25（2 epoch, lr-scale 0.3, 全部 4 档）→ `v4/soup_old75_mix25_retr`
+  （09:18:39→09:37:57，exit 0）：longctx **28/30/26/19=103**（4k 27→28，16k 24→26，32k 19；neg 64/64），
+  h1 18、h2 16、probe 40、scope 10、identity 12；但 heldout200 **94→85**，PPL oldval 51.4616，newval 80.5023；
+  合计 284，未超旧。全参 retr 修好长文，却把 heldout 撞坏，不能直接用。
+- 中间 checkpoint（retr 顺序保存 ctx4096/8192/16384/final）评测
+  （`logs/_eval_retr_checkpoints.ps1`，09:42→09:47，部分被 kill）：
+  r4k longctx 28/30/21/8=87、heldout 91；r8k 29/30/22/6=87；r16k 30/31/24/12=97（heldout 未评）。
+  均比 A 的 100 和 B 的 103 差，中间 checkpoint 不可用。
+- A↔B 权重插值（A=old75/mix25，B=retr final）：i15/i30/i50/i70（B 权重 0.15/0.30/0.50/0.70）
+  longctx 100/100/99/99；i15 heldout 92（i30/50/70 未评，job 被杀）。插值既保不住 heldout 94，也拿不到长文 103 → 淘汰。
+  文件：`v4/int_old75mix_retr15/30/50/70`、`eval/longctx32_i*.json`、`eval/i15_heldout200.json`。
+- 下一尝试：从 A=`v4/soup_old75_mix25` 做 **1 epoch** 标准检索回放（lr-scale 0.3，全部长度）→
+  `v4/soup_old75_mix25_retr_e1`；任务 `logs/_run_retr_old75mix_e1.ps1`（09:53 启动，bg job
+  pwsh-afc8b506be6d45d6，log `logs/retr_old75mix_e1.log`）。目标：少训一点，也许 longctx 102-103
+  且 heldout 还能 90-93（总分 291-292）；完成后自动 eval longctx + heldout。
+- 1 epoch retr from A（`v4/soup_old75_mix25_retr_e1/ctx32768/final`，09:53→10:02）：
+  longctx **28/30/23/10=91**，heldout **89/200**，负 64/64 → 仍失败，淘汰。
+- `v4/soup_old625_mix375_retr/ctx16384/final` 中间档：longctx **28/30/25/12=95**，heldout 89 → 失败。
+  见 `eval/longctx32_o625r16.json`、`eval/o625r16_heldout200.json`。
+- 从 B（retr final）用旧 SFT 数据做恢复短训 `v4/retr_recover_old`（1 epoch 截 480 步，lr 2e-6，
+  batch12 accum4，maxlen1024，warmup10；`logs/_run_recover_old.ps1`，10:09→10:17）：
+  480 步 / 2.1 min / peak 6.73 GiB / val_loss 3.9018；heldout 在 step80/160/240/320/400/480 =
+  **87/90/89/88/88/89**，最高仅 90（step160）< A 的 94 → 淘汰（未评 longctx）。
+- 参数差分：A→B 的 11 层各 ~2.0M，总 29.4M；other(embed+norm) 7.3M 相对变化 1.49%，
+  mlp 0.328%，self_attn 0.284%，ln 0.026%（embedding/norm 变化最大）。
+- 新方向：选择性 task-vector。`logs/_build_selective_delta.py` 从 A 起只替换 B 的目标参数组
+  （group=layers/attn/mlp/other/embed）；`logs/_selective_delta_eval.ps1` 构建
+  `v4/sel_layers|sel_attn|sel_mlp|sel_other` 并评 longctx + heldout200
+  （log `logs/selective_delta_eval.log`）。10:18 启动，bg job pwsh-02c3a59228fa4740。
+- 当前最佳仍 A=`v4/soup_old75_mix25` 290 分（short96 / heldout94 / longctx100）；旧 v4.0 291。
+- 选择性 task-vector 结果（A=`v4/soup_old75_mix25`，B=`v4/soup_old75_mix25_retr/ctx32768/final`；
+  只把 B 的某组参数替换到 A 上，名称 `v4/sel_*`，10:17→10:26）：
+  * `sel_layers`（全部层，不含 embedding）：longctx 27/30/27/20=**104**，heldout **90**
+  * `sel_attn`：longctx 27/30/25/17=99，heldout 91
+  * `sel_mlp`：longctx 27/30/26/18=**101**，heldout **93**；完整短评测 96（18/16/40/10/12），
+    PPL oldval 50.7320 / newval 79.2001 → 总分 290
+  * `sel_other`（embedding+norm）：longctx 27/30/24/18=99，heldout 90
+  → 最佳折中是只换 MLP：留出 94→93、长文 100→101、总分持平；但显示 MLP 方向最温和。
+- MLP 方向缩放 α 扫描（W=A+α(B−A)，仅 `.mlp.` 参数；`v4/mlp_a*`；longctx/heldout）：
+  α=0.5 → 27/30/26/19=102 / 92；α=0.75 → 102 / **94**；α=1.0 → 101 / 93；
+  α=1.25 → 27/30/27/20=**104** / **94**；α=1.5 → 28/31/27/20=**106** / **94**。
+  四个候选负样本均 16/16×4=64/64。
+  * **α=1.5 短评测：h1 18/30、h2 16/30、probe 40/42、scope 10/10、identity 12/12 = 96**
+    → 总分 96+94+106 = **296**，超旧 v4.0（291）**+5**（heldout 94 vs 92 +2，longctx 106 vs 103 +3）。
+    文件 `v4/mlp_a1.5/`、`eval/longctx32_mlp_a1.5.json`、`eval/mlp_a1.5_*.json`。
+  * α=1.25（294）和 α=0.75（292）也超旧，均 heldout 94。
+  → 新候选 `v4/mlp_a1.5` 首次实质超过旧 v4.0。PPL 正在测（`eval/ppl_mlp_a1.5_*.json`）。
+- α 扫描全部完成（SFT/short eval + 两个 val 的 PPL；`logs/mlp_top_full_eval.log`）：
+  * α=0.75（`v4/mlp_a0.75`）：h1 18、h2 16、probe 40、scope 10、id 12 = 96；
+    heldout 94、longctx 27/30/26/19=102 → **292**；PPL oldval **50.7185**、newval 79.1497。
+  * α=1.25（`v4/mlp_a1.25`）：短 96；heldout 94、longctx 27/30/27/20=104 → **294**；
+    PPL oldval **50.7506**、newval 79.2435。
+  * α=1.5（`v4/mlp_a1.5`）：短 96；heldout 94、longctx 28/31/27/20=106 → **296**；
+    PPL oldval **50.7660**、newval 79.2894。
+  * 补测旧 PC 4.0 在新 val（633 条）的 PPL = **82.5458**（`eval/ppl_old_pc_newval.json`）；
+    新候选 α=1.5 的 newval 79.2894 比旧好 3.26。旧 val 口径：旧 51.1990 → 新 50.7660（好 0.433）。
+- 最终选择：`v4/mlp_a1.5`（简单、可复现、无额外训练；A + 1.5×(B−A) 仅 MLP）。
+  证据：`eval/longctx32_mlp_a1.5.json`、`eval/mlp_a1.5_{h1,h2,probe,scope,identity,heldout200}.json`、
+  `eval/ppl_mlp_a1.5_{oldval,newval}.json`；构建脚本 `logs/_build_scaled_delta.py`、
+  `logs/_mlp_alpha_eval.ps1`、`logs/_eval_mlp_top_full.ps1`。
+  发布口径：ESP32 权重 `board/model_export_4.0-embed`、固件、旧 PC 参考 `v4/patch_name_e5_lr5e-6`
+  均未改；新候选是 PC 离线验证/训练资产，未做 Q4/QAT/板端验收。
+- 全候选总分表：`python logs\_score_table.py`（已加 sel_*、mlp_a0.75/1.25/1.5；旧 newval PPL 已补）。
+- 收尾：`docs/CHANGELOG.md` 顶部新增后续调优节；`AGENTS.md`、`README_CN.md`、`README.md` 已同步候选与“不替换发布”口径。
+  `python tools/check_all.py` 8/8 PASS（`logs/check_all_20261216_after_mlp_a15.txt`；本机缺 vswhere，按脚本自动 -MinGW 重试后 PASS）。
+  未改任何 board 权重/固件/旧 PC 权重；未做 Q4 导出、QAT 或板端验收。

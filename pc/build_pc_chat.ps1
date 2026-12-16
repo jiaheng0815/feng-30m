@@ -82,6 +82,9 @@ try {
                 throw "找不到 vswhere（需要 Visual Studio Build Tools）；或改用 -MinGW"
             }
             $vsPath = & $vswhere -latest -products * -property installationPath | Select-Object -First 1
+            if ([string]::IsNullOrWhiteSpace($vsPath)) {
+                throw "vswhere 未找到 Visual Studio Build Tools；请安装或改用 -MinGW"
+            }
             $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
             if (-not (Test-Path $vcvars)) { throw "找不到 vcvars64.bat：$vcvars" }
             $lines = & cmd /c "`"$vcvars`" >nul 2>&1 && set"
@@ -137,7 +140,7 @@ try {
             throw "cl 编译失败（pc_kv_suite i8）"
         }
 
-        Write-Host "[4/5] 链接 13 个产物 ..." -ForegroundColor Cyan
+        Write-Host "[4/5] 链接 14 个产物 ..." -ForegroundColor Cyan
         function Get-Objs([string]$dir, [string[]]$sources) {
             $sources | ForEach-Object { Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($_) + ".obj") }
         }
@@ -165,7 +168,7 @@ try {
                 (Join-Path $objI8 "pc_kv_suite.obj")) + (Get-Objs $objI8 $core))) -ne 0) {
             throw "链接失败：pc_kv_suite_i8"
         }
-        Write-Host "[5/5] 已生成 13 个产物（核心 C23 + 驱动 C++23）" -ForegroundColor Green
+        Write-Host "[5/5] 已生成 14 个产物（核心 C23 + 驱动 C++23）" -ForegroundColor Green
     } else {
         # ---------------- MinGW：gcc -std=c23 核心 + g++ -std=c++23 驱动 ----------------
         $gcc = $env:FENG_GCC; if (-not $gcc) { $gcc = "gcc" }
@@ -194,7 +197,7 @@ try {
         Compile-Group $objFp32 @()
         Compile-Group $objI8 @("-DFENG_KV_INT8=1")
 
-        Write-Host "[2/3] g++ -std=c++23 编译并链接 13 个产物 ..." -ForegroundColor Cyan
+        Write-Host "[2/3] g++ -std=c++23 编译并链接 14 个产物 ..." -ForegroundColor Cyan
         $q2Core = $core | ForEach-Object { Join-Path $objQ2 ([IO.Path]::GetFileNameWithoutExtension($_) + ".o") }
         $fp32Core = $core | ForEach-Object { Join-Path $objFp32 ([IO.Path]::GetFileNameWithoutExtension($_) + ".o") }
         $i8Core = $core | ForEach-Object { Join-Path $objI8 ([IO.Path]::GetFileNameWithoutExtension($_) + ".o") }
@@ -221,7 +224,7 @@ try {
                 $fp32Core + @("-lm"))) -ne 0) {
             throw "g++ 链接失败：pc_check"
         }
-        Write-Host "[3/3] 已生成 13 个产物（核心 gcc -std=c23 + 驱动 g++ -std=c++23）" -ForegroundColor Green
+        Write-Host "[3/3] 已生成 14 个产物（核心 gcc -std=c23 + 驱动 g++ -std=c++23）" -ForegroundColor Green
     }
 
     Write-Host "跑一下 tool 单测：" -ForegroundColor Cyan

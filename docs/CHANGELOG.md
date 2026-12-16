@@ -1,15 +1,17 @@
-# feng-30m 更新日志（v1 → v4.0）
+# feng-30m 更新日志（v1 → v5.0）
 
 一个 ~30M 参数中文对话模型的完整演进记录：从"能对话的玩具"到"能上 ESP32-S3 实机、
 真的能用长上下文、并把可枚举任务交给引擎 tool"的全过程。所有数字都是本机实测
 （RTX 5060 Ti 16GB、i7-12700KF、ESP32-S3-WROOM-2-N32R16V），命令见每节末尾。
 
 > **阅读导航**
-> - 本文按**时间倒序**排列（最新在最上）；当前发布 = **PC 权重 4.0**
->   （`v4/patch_name_e5_lr5e-6`）+ **手机/ESP32 权重 4.0-embed**
->   （`board/model_export_4.0-embed/`）+ **v4.0 引擎**
->   （严格 C23、四个 tool、固件 **282,544 B**）。
->   4.0-embed 由测试版 `4.0-20261018H` 发布，见顶部 4.0-embed 一节。
+> - 本文按**时间倒序**排列（最新在最上）；当前交付 = **v5.0**：
+>   ESP32 权重 **5.0-embed**（`board/model_export_5.0-embed/`）+ **v5.0 引擎**
+>   （严格 C23、四个 tool、固件 **291,312 B**）；PC 发布权重 **`v5/5.0`**（= `v4/mlp_a1.5`）。
+>   上一版发布为 ESP32 权重 4.0-embed（由测试版 `4.0-20261018H` 发布，见 4.0-embed 一节）
+>   + **v4.0 引擎** + PC 权重 4.0（`v4/patch_name_e5_lr5e-6`），现退为历史与对照基线。
+>   手机端（`phone/`）已于 2026-12 删除，下文涉及手机的章节均为历史记录。
+>   5.0-embed 由 `v4/hybrid_B_embv5m12` 导出，见顶部 v5.0 一节。
 > - 故事线与横向对比见 [`COMPARISON.md`](COMPARISON.md)；使用说明见 [`USAGE.md`](USAGE.md)。
 > - 每节的**失败尝试都保留**（含被证伪的路线），供后续避免重复踩坑；
 >   标"进行中/负结果"的小节不代表当前发布状态。
@@ -20,8 +22,340 @@
 >   保留不改写（改写历史记录比留一个失效路径更糟），读的时候当成"当时的目录名"即可。
 >   旧版权重需要时从 GitHub Release 取（`ghfast.top` 镜像实测 11 MB/s）。
 >   `tools/check_md.py` 已把这三个前缀列为"允许缺失"。
+> - **⚠️ 速度口径变更**：2026-10-25 前的条目里 **2.33 / 2.29 / 2.26 tok/s 与 938 ms/token**
+>   使用旧统计 `pos*1e6/dt`（`pos` 含 prompt，`dt` 含 prefill），不是 decode 吞吐；2026-10-25 起
+>   固件改为 `n_gen*1e6/(t_end-t_prefill)`（decode-only）。2026-12-14 硬复位复测（291,312 B
+>   发布固件、4.0-embed、ctx 19–44）为 **2.05–2.08 tok/s**（你好 2.08 / 481 ms @ ctx19；
+>   短答 2.05 / 489 ms @ ctx44）。旧文中的 2.33 不再作为当前指标；详见顶部 2026-12-14 节。
 
 ---
+
+## 2026-12-16 v5.0 发布：5.0-embed + v5.0 引擎（正式发布）
+
+**结论：v5.0 是 v4.0 之后的正式发布。** 发布三件套：ESP32 权重 **5.0-embed**
+（`board/model_export_5.0-embed/`，来源 `v4/hybrid_B_embv5m12`）、**v5.0 引擎**
+（严格 C23、四个 tool，固件 **291,312 B**，与 4.0 发布固件同字节数）、PC 发布权重
+**`v5/5.0`**（= `v4/mlp_a1.5` 的发布副本，HF 格式）。相对上一版发布（4.0-embed + v4.0 引擎 +
+PC 权重 `v4/patch_name_e5_lr5e-6`）：PC 七项合计 291→**296**、两套 val PPL 均更好；
+ESP32 的 PC PPL-old 102.99→**95.43**、h1/h2 持平（19/30、15/30）、Q4 32 题矩阵
+27/27 + 4/4 仍过；**代价是长文 107/128，比 4.0-embed 的 108 少 1 题**
+（四档 28/28/26/25 vs 29/28/27/24）——如实记录，不宣称超过旧板端长文。
+`v4.0` 是上一个正式 tag（`v4.0.1` 是从未发布的计划名，不再使用），4.0-embed 与
+`v4/patch_name_e5_lr5e-6` 退为历史/对照基线。
+
+### 发布物（`--tag v5.0`）
+
+| 项 | v5.0 |
+|---|---|
+| 版本 / tag | **v5.0**（tag `v5.0`）；上一个正式 tag 为 `v4.0` |
+| 引擎 | **v5.0**：严格 C23、四个 tool；在 v4.0 引擎基础上含 2026-10/12 的安全、稳定性与验收修复，`core/` 与 PC 离线验证共用同一份源码 |
+| PC 发布权重 | `v5/5.0/`（= `v4/mlp_a1.5` 的发布副本）；`model.safetensors` 117,730,056 B、`tokenizer.json` 1,240,108 B，sha256 见 `v5/MODEL_CARD.md` |
+| ESP32 发布权重 | **5.0-embed**：`board/model_export_5.0-embed/`；`model.bin` 15,659,904 B、`tokenizer.bin` 423,154 B（与 4.0-embed 相同）、`ref_logits.bin` 65,536 B |
+| 固件 | `board/build/feng_30m.bin` **291,312 B**；换模型烧录 `flash.ps1 -ModelDir .\model_export_5.0-embed` |
+| 模型卡 | `v5/MODEL_CARD.md`（HF/ModelScope 根模型卡）；`v4/base/MODEL_CARD.md` 保留为 4.0 历史 |
+| Release 四包 | `feng-30m-v5.0-release.zip`、`feng-30m-v5.0-engine.zip`、`feng-30m-v5.0-embed-release.zip`、`feng-30m-v5.0-embed-firmware.zip` |
+| 数据集 | release 含 `datasets/v4_teacher.jsonl`（旧教师 34,143 条）与 `datasets/qwen4_teacher.jsonl`（Qwen4 重生成 31,245 收 / 5,671 拒） |
+
+### 路线：旧 4.0 × 0.75 + Qwen4 混合候选 × 0.25 → 检索回放 → MLP 差量缩放
+
+- **PC 发布权重 `v5/5.0` = `v4/mlp_a1.5`**（不涉及再训练；完整候选表与失败记录见下一节）：
+  1. Qwen4 教师重生成 31,245 收 + 旧教师 50/50 混合 → `data/mix_oldnew_sft.jsonl`（73,910 条），
+     从 `v4/base` 重训得候选 `v4/mix_patch`；
+  2. A = 旧 4.0×0.75 + mix 候选×0.25 → `v4/soup_old75_mix25`（PC 七项合计 290）；
+  3. B = 对 A 做标准检索回放 2 epoch（lr×0.3）→ `v4/soup_old75_mix25_retr`；
+  4. **`v5/5.0` = A + 1.5×(B−A)，只改 `.mlp.` 权重**，PC 七项合计 **296**。
+- **ESP32 发布权重 `5.0-embed` = `v4/hybrid_B_embv5m12`**：
+  底座用 `v4/4.0-20261018B/ctx32768/final`（4.0 的长文检索回放版，长文 108/128 那个）的**全部
+  非 embedding 权重**；tied embedding/lm_head 一起换成
+  `0.88 × v4/base_v319b6_deq + 0.12 × v4/mlp_a1.5`（即 12% 的 v5 embedding）。
+  `v4/base_v319b6_deq` 是 4.0-embed 已验证过 Q4 的 embedding；整模换成 v5 的 Q4 直接导出只有
+  22/27 + 4/4，非 embedding 差量 `H + α(v5−H)` 长文召回掉到 3/4，只有 embedding 混合同时过
+  Q4 27/27+4/4 与长文 107。
+  生成：`python scripts\blend_embedding.py --base v4\4.0-20261018B\ctx32768\final --s1 v4\base_v319b6_deq --s2 v4\mlp_a1.5 --w 0.12 --out v4\hybrid_B_embv5m12`；
+  导出：`python board\tools\export_model.py --model v4\hybrid_B_embv5m12 --out board\model_export_5.0-embed --ctx 2048 --keep 200`。
+
+### PC 评测（RTX 5060 Ti 16GB / i7-12700KF；oldteacher 689 条、newval 633 条）
+
+| 项 | 旧 PC 4.0（`v4/patch_name_e5_lr5e-6`） | **v5 PC（`v5/5.0`）** |
+|---|---:|---:|
+| h1 / h2 | 18/30 · 16/30 | 18/30 · 16/30 |
+| probe42 | 40/42 | 40/42 |
+| scope / identity | 10/10 · 12/12 | 10/10 · 12/12 |
+| heldout200 | 92/200 | **94/200** |
+| longctx（4k/8k/16k/32k） | 103（27/30/26/20） | **106（28/31/27/20）** |
+| 拒答 | 64/64 | 64/64 |
+| **七项合计** | **291** | **296** |
+| PPL oldval / newval | 51.1990 / 82.5458 | **50.7660 / 79.2894** |
+
+v5 相对旧 PC 4.0：合计 +5；heldout +2；长文 +3（四档均不低）；两套 val PPL 均更好；其余持平。
+证据：`eval/longctx32_mlp_a1.5.json`、`eval/mlp_a1.5_h1.json`、`eval/mlp_a1.5_h2.json`、
+`eval/mlp_a1.5_probe.json`、`eval/mlp_a1.5_scope.json`、`eval/mlp_a1.5_identity.json`、
+`eval/mlp_a1.5_heldout200.json`、`eval/ppl_mlp_a1.5_oldval.json`、`eval/ppl_mlp_a1.5_newval.json`；
+旧 4.0 数字见 `eval/longctx32_v4final.json`、`eval/ppl_v4_pn5.json`、`eval/ppl_old_pc_newval.json`。
+
+### ESP32 评测：5.0-embed 对 4.0-embed
+
+| 项 | 旧 4.0-embed | **5.0-embed** |
+|---|---:|---:|
+| 来源 | `v4/hybrid_B_emb319`（`4.0-20261018H`） | `v4/hybrid_B_embv5m12` |
+| Q4 32 题矩阵 | 27/27 + 4/4 | **27/27 + 4/4**（另 1 自由） |
+| Q4 算术 | 21/21 | **21/21** |
+| pc_check | MATCH | **MATCH**（n=16384，max\|diff\|=1.5036 < 3.50，argmax 5331=5331） |
+| PC PPL-old（689 条） | 102.998 | **95.434** |
+| h1 / h2 | 19/30 · 15/30 | **19/30 · 15/30** |
+| heldout200 | 85/200 | **86/200** |
+| longctx（4k/8k/16k/32k） | 108（29/28/27/24） | **107（28/28/26/25）** |
+| mt-suite raw（mt / mem12 / seq） | 7/10 · 8/12 · 9/10 | **8/10 · 11/12 · 9/10** |
+| 板端 tool / memory | 13/13 · 24/24 | **13/13 · 24/24**（`logs/board_tools_v5.txt`、`logs/board_memory_24_v5.txt`） |
+| 板端 multi | 10/10 | **10/10**（`logs/board_multi_v5.txt`，10 成功 / 0 失败） |
+| decode 速度（ctx 19–42） | 2.05–2.08 tok/s | **2.05–2.08 tok/s**（ctx 19「你好」2.08 / 481 ms/token；ctx 42「春天」2.05 / 488 ms/token） |
+| 固件 | 291,312 B | **291,312 B** |
+
+**怎么读这个对比**：Q4 矩阵、算术、pc_check、h1/h2、板端 tool 13/13、memory 24/24、multi 10/10
+与固件体积全部持平，decode 速度 2.05–2.08 tok/s 也与旧板端持平（不宣称更快）；PC PPL-old 从
+102.99 降到 **95.43**（-7.56），是这次板端换权重的主要收益；heldout 85→86（+1）、
+mt-suite raw 7/10→8/10、mem12 8/12→11/12（seq 9/10 持平）小幅改善；**长文从 108 降到
+107（-1，4k 29→28、8k 28→28、16k 27→26、32k 24→25）**，不宣称长文超过旧板端。
+
+### 板端候选扫描（为什么是 `v4/hybrid_B_embv5m12`）
+
+embedding 混合 `0.88 × v4/base_v319b6_deq + w × v4/mlp_a1.5`，底座同为 `v4/4.0-20261018B/ctx32768/final`：
+
+| 候选 | Q4 32 题矩阵 | 长文召回 | longctx / 其它 | 结论 |
+|---|---|---|---|---|
+| 4.0-embed 基线 | 27/27 + 4/4 | 4/4 | 108 | 对外基线 |
+| w=2% | 27/27 + 4/4 | 4/4 | 106 | 长文低于 m12 |
+| w=5% | 26/27 | 4/4 | 翻译“再见”答 "Good morning." | 淘汰 |
+| w=8% | 26/27 | 4/4 | 同一失败 | 淘汰 |
+| w=10% | 27/27 + 4/4 | 4/4 | 106；PPL 96.60、h1 19、h2 15、heldout 87、mt 7/10、mem12 10/12、seq 9/10 | 长文低于 m12 |
+| **w=12%** | **27/27 + 4/4** | **4/4** | **107；PPL 95.43、h1 19、h2 15** | **选用 → 5.0-embed** |
+| w=15% | 27/27 | 3/4 | 召回 25% 答 4820（应 483920） | 淘汰 |
+
+- 非 embedding 差量 `H + α(v5−H)`：α=0.10 / 0.20 均为 Q4 27/27 + 3/4、longctx 106；α=0.30 取消 → 放弃该方向。
+- 更早还试过 25% / 50% 的 embedding 混合（长文召回 3/4 或 Q4 26/27）、直接导出 PC v5（22/27）、
+  `v4/board5_Hd0.1`（27/27 + 4/4，但 heldout 84、长文 106）等，均未同时满足 Q4 与长文线。
+- **m12 是最终板端扫描中唯一同时过 Q4 27/27 + 4/4 且长文 107 的最优候选**；选它而不是 w=10%，
+  是因为 longctx 107 > 106、PPL 95.43 < 96.60、mt-suite raw（8/10 · 11/12 · 9/10）优于 w=10%
+  （7/10 · 10/12 · 9/10）；w=10% 的 heldout 87 比 m12 的 86 略高 1 题，如实记录。
+
+### Qwen4 教师数据在 v5.0 中的使用
+
+- **数据**：Qwen4 重生成 31,245 收 / 5,671 拒，配合旧教师 34,143 条；release 同时带
+  `datasets/v4_teacher.jsonl` 与 `datasets/qwen4_teacher.jsonl`。
+- **用上的**：50/50 混合（`data/mix_oldnew_sft.jsonl`，73,910 条）→ `v4/mix_patch` → soup 的
+  0.25 分量 → 检索回放 → MLP 差量 → **`v5/5.0`** 的 PC 权重；以及 `v4/mlp_a1.5` 的
+  embedding 12% 分量 → **5.0-embed**。正文里 qwen4 的痕迹是**间接**的：
+  Qwen4 教师重生成的结果没有单独成为发布权重，而是作为候选混合的一路进入 v5 的 PC 与板端权重。
+- **未成为发布的**：`v4/patch_qwen4`、`v4/sft_qwen4`、`v4/retr_qwen4` 等“整模用 Qwen4 教师训练”的
+  路线仍在实验记录里，**未进入 v5.0 权重，也没有删除**——它们的结论是“整模换 Qwen4 教师不如旧教师混合”，
+  别把 `v4/patch_qwen4` 当成发布权重。
+
+### 与“候选不替换发布”旧结论的关系
+
+下一节（2026-12-16 Qwen4 重生成后续调优）结束时旧的结论是“候选 `v4/mlp_a1.5` 不替换发布”。
+**v5.0 正式发布已推翻该结论**：`v4/mlp_a1.5` 已被复制为 **`v5/5.0`** 作为 PC 发布权重，并与
+`v4/4.0-20261018B/ctx32768/final` 做 embedding 混合后导出 **5.0-embed** 上板；
+`4.0-embed` 与 `v4/patch_name_e5_lr5e-6` 不再是当前交付，只作历史基线。下一节保留当时的
+实验记录与判断（历史原文不改写）；**以本节为当前发布状态**。
+
+### 复现与证据
+
+```powershell
+# 发布副本（= v4/mlp_a1.5）
+Copy-Item -Recurse v4\mlp_a1.5 v5\5.0
+# 板端 5.0-embed：embedding 混合 → 导出
+python scripts\blend_embedding.py --base v4\4.0-20261018B\ctx32768\final --s1 v4\base_v319b6_deq --s2 v4\mlp_a1.5 --w 0.12 --out v4\hybrid_B_embv5m12
+python board\tools\export_model.py --model v4\hybrid_B_embv5m12 --out board\model_export_5.0-embed --ctx 2048 --keep 200
+# 发布前验收（默认模型 board/model_export_5.0-embed）→ 打包
+python tools\check_all.py --require-model
+python tools\make_release.py --tag v5.0 --hf v5/5.0 --esp board/model_export_5.0-embed --dist dist
+```
+
+- PC 证据：`eval/longctx32_mlp_a1.5.json`、`eval/mlp_a1.5_*.json`、`eval/ppl_mlp_a1.5_oldval.json`、
+  `eval/ppl_mlp_a1.5_newval.json`、`logs/tuning_results.txt`。
+- 板端候选/扫描：`logs/scan_embv5m12.log`、`logs/scan_embv5m15.log`、`logs/scan_hv5all_console.log`、
+  `logs/pc_kv_suite32_5try_embv5m12.txt`、`logs/board5_embv5m12_eval.log`；扫描全表见 `docs/board-qat.md`。
+- 5.0-embed 评测：`eval/longctx32_v4_hybrid_B_embv5m12.json`、`eval/h1_board5_embv5m12.json`、
+  `eval/h2_board5_embv5m12.json`、`eval/ppl_board5_embv5m12.json`、`eval/heldout200_board5_embv5m12.json`。
+- 发布物：`board/model_export_5.0-embed/export_info.json`、`v5/MODEL_CARD.md`、`weights/manifest.json`。
+
+---
+
+## 2026-12-16 Qwen4 重生成后续调优：MLP 差量缩放候选 v4/mlp_a1.5 超过 PC 4.0（实验，不替换发布）
+
+**结论：在 Qwen4 教师重训负结果之后继续调学生模型，首次得到超过旧 PC 4.0
+（`v4/patch_name_e5_lr5e-6`，七项合计 291）的候选 `v4/mlp_a1.5`：七项合计 296（+5）。
+h1 18/30、h2 16/30、探针 40/42、范围 10/10、身份 12/12 全部持平；heldout200 92→94（+2）；
+长文 103→106/128（+3；4k 27→28、8k 30→31、16k 26→27、32k 20 持平；拒答 64/64）；
+旧 val PPL 51.199→50.766（好 0.433），新 val PPL 旧 82.546→新 79.289（好 3.26；两套 val 不可直接比）。
+做法不涉及再训练：A = 旧 4.0×0.75 + mix 候选×0.25 的 soup；B = 对 A 做标准检索回放；
+候选 = A + 1.5×(B−A)，只改 `.mlp.` 权重。
+**ESP32 发布权重 `board/model_export_4.0-embed`、板端固件和旧 PC 参考 `v4/patch_name_e5_lr5e-6`
+均未改动；新候选仅作 PC 离线验证/训练资产，未做 Q4 导出、QAT 或板端验收。**
+
+> 下表的“合计”= h1 + h2 + probe + scope + identity + heldout200 + longctx，只用于本轮调优横向比较。
+> probe 满分 42、scope 满分 10、identity 满分 12；longctx 为 4k/8k/16k/32k 各 32 题。
+
+### 候选路线与失败尝试
+
+- 50/50 混合教师数据：`data/mix_oldnew_sft.jsonl` 73,910 条（旧 4.0 教师 + Qwen4 教师），
+  从 `v4/base` 重训 `v4/mix_sft`（2 epoch / lr 1e-5 / batch24×accum2）→ `v4/mix_retr` → `v4/mix_patch`。
+  `v4/mix_patch` 评测：h1 19/30、h2 15/30、probe 40/42、scope 10/10、identity 12/12、heldout200 85/200、
+  longctx 97/128 (27/30/24/16)，旧 val PPL 49.996、新 val 71.527 → 合计 278，长文/留出退步。
+- 从旧 4.0 warm-start SFT 1 epoch（`v4/warm_mix_b12`，lr 2e-6）：旧 val PPL 49.357 最好，但
+  h2 15/30、heldout200 85/200 → 淘汰。首跑 batch24×accum2 在 16GB 卡上显存打满卡顿；
+  改 batch12×accum4（等效 batch 48）后 1,540 步 / 6.4 min / peak 6.72 GiB。
+- soup old + mix：`v4/soup_old75_mix25` = 290（heldout 94、longctx 100）；
+  `v4/soup_old625_mix375` = 289（h1 19、longctx 100）；`v4/soup_old875_mix125` = 289；
+  `v4/soup_old50_mix50` ≈ 287；`v4/soup_old75_new25`（old + qwen4 patch）= 289。
+  没有 soup 能同时保住 heldout 94 与长文 100+；最佳 A=`v4/soup_old75_mix25` 为 290，仍低于旧 291。
+- 对 A 做标准检索回放 2 epoch（lr×0.3，全部四档）得到
+  B=`v4/soup_old75_mix25_retr/ctx32768/final`：长文 103（28/30/26/19，4k +1、16k +2、32k 持平），
+  短评 96 保持，但 heldout200 94→85、旧 val PPL 51.462 → 合计 284。
+- 其它修复/插值尝试均失败（长文 / heldout200）：A 的 1 epoch retr 91 / 89；retr 中间 checkpoint
+  r4k 87 / 91、r8k 87、r16k 97；A↔B 权重插值 i15/i30/i50/i70 长文 100/100/99/99、i15 heldout 92；
+  从 B 用旧 SFT 做恢复短训，heldout 最高 90（step160，未评长文）；old625 retr 16k 中间档 95 / 89。
+
+### 从差量定位到 MLP 缩放
+
+- A→B 的参数相对变化：embedding/norm（other）1.49%、MLP 0.328%、self_attn 0.284%、LayerNorm 0.026%。
+- 只把 B 的某一组权重替换回 A（其余保持 A）：
+
+| 只换入 B 的组 | longctx（4k/8k/16k/32k） | heldout200 |
+|---|---|---:|
+| `v4/sel_layers`（全部层） | 27/30/27/20 = 104 | 90 |
+| `v4/sel_attn`（self_attn） | 27/30/25/17 = 99 | 91 |
+| `v4/sel_mlp`（MLP） | 27/30/26/18 = 101 | 93 |
+| `v4/sel_other`（embedding + norm） | 27/30/24/18 = 99 | 90 |
+
+  `sel_mlp` 完整短评 96、旧 val PPL 50.732，合计 290；方向最温和。
+- 于是只沿 MLP 方向做连续缩放：`W = A + α(B−A)`（其余参数固定为 A），α 扫描结果：
+
+| 候选 | h1 | h2 | probe | scope | identity | heldout200 | longctx（4k/8k/16k/32k） | 合计 | PPL旧val | PPL新val |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| 旧 PC 4.0（`v4/patch_name_e5_lr5e-6`） | 18 | 16 | 40 | 10 | 12 | 92 | 27/30/26/20 = 103 | 291 | 51.199 | 82.546 |
+| A（`v4/soup_old75_mix25`） | 18 | 16 | 40 | 10 | 12 | 94 | 27/30/24/19 = 100 | 290 | 50.678 | 79.042 |
+| α=0.75（`v4/mlp_a0.75`） | 18 | 16 | 40 | 10 | 12 | 94 | 27/30/26/19 = 102 | 292 | 50.718 | 79.150 |
+| α=1.25（`v4/mlp_a1.25`） | 18 | 16 | 40 | 10 | 12 | 94 | 27/30/27/20 = 104 | 294 | 50.751 | 79.244 |
+| **α=1.5（`v4/mlp_a1.5`）** | 18 | 16 | 40 | 10 | 12 | 94 | **28/31/27/20 = 106** | **296** | 50.766 | 79.289 |
+
+  α=0.5 与 α=1.0 只测了长文/heldout（102/92、101/93）；α=1.0 只换 MLP，不是完整 B。
+  选 α=1.5：合计最高、长文四档均不低于旧 4.0，留出 +2 保持，旧/新 val PPL 均好于旧 4.0。
+
+### 复现与证据
+
+- A：`python scripts\soup_models.py --models v4\patch_name_e5_lr5e-6,v4\mix_patch --weights 0.75,0.25 --out v4\soup_old75_mix25`
+- B：`python scripts\v3_retrieval_sft.py --init v4\soup_old75_mix25 --data-root data\retr_v4 --out v4\soup_old75_mix25_retr --lr-scale 0.3 --epochs 2`
+- 最终权重：`python logs\_build_scaled_delta.py --a v4\soup_old75_mix25 --b v4\soup_old75_mix25_retr\ctx32768\final --group mlp --alpha 1.5 --out v4\mlp_a1.5`
+- 评分表：`python logs\_score_table.py`；α 扫描与权重建库：`logs/_build_scaled_delta.py`、`logs/_mlp_alpha_eval.ps1`、
+  `logs/_eval_mlp_top_full.ps1`、`logs/_build_selective_delta.py`、`logs/_selective_delta_eval.ps1`。
+- 证据：`eval/longctx32_mlp_a1.5.json`、`eval/mlp_a1.5_h1.json`、`eval/mlp_a1.5_h2.json`、
+  `eval/mlp_a1.5_probe.json`、`eval/mlp_a1.5_scope.json`、`eval/mlp_a1.5_identity.json`、
+  `eval/mlp_a1.5_heldout200.json`、`eval/ppl_mlp_a1.5_oldval.json`、`eval/ppl_mlp_a1.5_newval.json`；
+  旧 4.0 新 val PPL 见 `eval/ppl_old_pc_newval.json`；日志 `logs/mlp_alpha_eval.log`、`logs/mlp_top_full_eval.log`、
+  `logs/selective_delta_eval.log`、`logs/tuning_results.txt`。
+
+---
+
+## 2026-12-16 Qwen4 教师重生成与 v4.0 重训（负结果，不采用）
+
+**结论：用本地 Qwen4-35B-A3B-Uncensored 重新生成全部 36,916 条提示词，最终 31,245 收 / 5,671 拒；
+按 v4.0 同流程重训 SFT → 检索回放 → 名字补丁，候选 `v4/patch_qwen4` 在严格同口径对比中
+没有超过当前 PC 4.0（`v4/patch_name_e5_lr5e-6`）。h1 持平、h2 −2、探针持平、scope −1、
+身份持平、旧 val PPL 变差、heldout200 −6、长文 −7。发布权重、`v4/patch_name_e5_lr5e-6`
+与板端 `board/model_export_4.0-embed` 均未改动，新候选不采用。**
+
+### 教师数据
+
+- 2026-12-15 21:10 开跑，2026-12-16 00:11 跑完；本地 Qwen4-35B-A3B-Uncensored（64 并发），
+  36,916 条提示词全覆盖，无缺漏：**accepted 31,245 / rejected 5,671**。
+  accepted 中 single 22,653、multiturn 8,592、回答 44,804；拒绝原因前几项为
+  list 2,501、truncated 1,786、too_long 1,302、markdown 1,086、code 792、identity 418。
+- 质量审计 `logs/audit_final_qwen4.txt`：`audit_teacher_data.py --strict --require-complete` **PASS**；
+  长度 min 4 / p50 110 / p90 257 / p99 433 / max 600；软告警 apology 1,778、self_correct 408、
+  ai_self_id 43（逐条复核，见 `logs/manual_review_final.md`）；重复 55；品牌词提示 388 条（答案无品牌自述）。
+- 人工复核采用多轮清单：`logs/manual_review_10309.md` → `15672.md` → `19533.md` → `28819.md`
+  → `manual_review_final.md`；最终人工排除 **26** 条（`data/qwen4_manual_exclude.json`），
+  新增的 5 条 override 与 3 条 self-id 均核为正常回答后保留。
+- 原始 4.0 教师数据 `data/v4_teacher.jsonl` 未改；新教师原始输出为 `data/qwen4_teacher.jsonl`、
+  拒绝为 `data/qwen4_rejects.jsonl`，生成日志 `logs/qwen4_teacher_gen.log`。
+
+### SFT 与后训练
+
+- 新 SFT 集：`data/qwen4_sft.jsonl` → `data/v4_sft.jsonl`，**35,612 条样本 / 49,609 轮**；
+  验证集 `data/qwen4_val.jsonl` → `data/v4_val.jsonl`，**633 条**。旧数据备份在
+  `data/v4_sft.oldteacher_20261017.jsonl`（38,298 条）与 `data/v4_val.oldteacher_20261017.jsonl`（689 条）。
+- 构建命令：
+  `python scripts/v4_build_sft.py --out data/qwen4_sft.jsonl --val-out data/qwen4_val.jsonl --val-ratio 0.02 --extra data/v4_daily.jsonl --identity-repeat 4 --extra-repeat 8 --exclude-ids data/qwen4_manual_exclude.json`。
+  过采样 identity 550×4 补 1,650、extra 414×8 补 2,898；剔除 85 条 = 答案提别家模型 38 + 人工排除 26 +
+  质检 too_short 12 + 留出题污染 6 + 重复 3。
+- SFT：`v4/sft_qwen4`，3 epoch / 2,226 步 / 22.59 min / val_loss 4.2586 / loss_last 3.5338 /
+  loss tokens 12,030,849 / peak 12.843 GiB；2,226 步中慢段来自 `v4_sft.py` 按长度分桶，不是挂起。
+- 检索回放：复用原 `data/retr_v4`（4096/8192/16384/32768 四档），
+  `v3_retrieval_sft.py --init v4/sft_qwen4/final --data-root data/retr_v4 --out v4/retr_qwen4 --lr-scale 0.3 --epochs 2`，
+  00:38:58 → 00:58:16；产物 `v4/retr_qwen4/ctx32768/final`。
+- 名字补丁：`v3_6_sft_patch.py --init v4/retr_qwen4/ctx32768/final --patch data/v4_name_patch.jsonl --out v4/patch_qwen4 --epochs 5 --lr 5e-6 --train-last 2`，
+  360 条样本（160 补丁 + 200 其他）/ 末 2 层 / 75 步 / 0.2 min；候选最终权重 `v4/patch_qwen4`。
+
+### 评测对比（strict-v7 口径）
+
+| 指标 | 旧 v4.0 PC (`v4/patch_name_e5_lr5e-6`) | 新候选 (`v4/patch_qwen4`) | 变化 |
+|---|---:|---:|---:|
+| 留出第一套 h1 | 18/30 | 18/30 | 持平 |
+| 留出第二套 h2 | 16/30 | 14/30 | −2 |
+| 42 题探针 | 40/42 | 40/42 | 持平 |
+| 范围 scope（可判分项） | 10/10 | 9/10 | −1 |
+| 身份专项（12 例） | 12/12 | 12/12 | 持平 |
+| PPL（旧 689 条 val，assistant） | 51.199 | 57.851 | +6.65（变差） |
+| heldout200 | 92/200 | 86/200 | −6 |
+| 长文 4096/8192/16384/32768 | 27/30/26/20 | 27/30/23/16 | 合计 103/128 → 96/128（−7） |
+| 长文拒答 | 64/64 | 64/64 | 持平 |
+| PPL（新 633 条 val，assistant） | — | 73.019 | 仅新 val，与旧 51.199 不可直接比 |
+
+- 新 scope 唯一失分是「1 加 1 等于几？」答成「1 加 1。」；探针仍是旧的两条：
+  「我很伤心」主题未命中、`2+3` 答成 6（两模型一致）。
+- **PPL 口径**：旧 51.199 是在旧 `data/v4_val.jsonl`（689 条 / 62,366 assistant tokens）上算的；
+  现在 `data/v4_val.jsonl` 已换成新的 633 条。故新候选 PPL 用
+  `--data data/v4_val.oldteacher_20261017.jsonl` 重跑得 57.851，才能与旧值直接对比；73.019 是新 val 的结果。
+- **证据**：新值 `eval/h1_patch_qwen4.json`、`eval/h2_patch_qwen4.json`、`eval/chat_probe_qwen4.json`、
+  `eval/qwen4_scope.json`、`eval/identity_qwen4.json`、`eval/ppl_qwen4_oldval.json`、`eval/ppl_qwen4_newval.json`、
+  `eval/heldout200_qwen4.json`、`eval/longctx32_qwen4.json`；日志 `logs/v4_sft_qwen4.log`、
+  `logs/v4_retr_qwen4.log`、`logs/v4_patch_qwen4.log`、`logs/eval_qwen4_progress.log`；
+  训练摘要 `v4/sft_qwen4/summary.json`。旧值见 `eval/` 下对应 `*_e5_lr5e-6` / `*_v4_pn5` / `longctx32_v4final.json`。
+- 备注：重训数据 31,245 条比旧 34,143 条少约 8.5%，评测下降与数据量/分布变化方向一致；
+  本轮没有再调超参或加 epoch，保留为负结果，避免在已确认退步的方向上继续消耗。
+
+---
+
+## 2026-12-14 板端测速口径复核与微优化 A/B
+
+**结论：当前发布固件（291,312 B、`-O2`、q2/2048、4.0-embed）在硬复位、新上下文下 decode-only
+实测 2.05–2.08 tok/s；旧文档的 2.33 tok/s 是已废弃的 pos/total 口径，不是 decode 吞吐。**
+
+- 旧口径（`git show bb1c944:board/main/main.c`）：`tps = pos * 1e6 / dt`，`pos` 是累计位置（含 prompt），
+  `dt` 是含 prefill 的总时间。本次复现："用三句话描述春天。" prompt 14 / gen 28 /
+  prefill 5214 ms / decode 13681 ms / total 18895 ms → `44/18.895 = 2.33 tok/s`；
+  同一次运行按 2026-10-25 起的现行口径 `tps = n_gen*1e6/(t_end - t_prefill)` = `28/13.681 = 2.05 tok/s`
+  （`board/main/main.c:661-682`）。旧日志 `logs/board_v3_16p3_tail_trailer.txt:201` 的 2.18 tok/s / 773 ms
+  也符合旧公式（27/12.362=2.18、12362/16=772.6）。
+- 2026-12-14 板端复测（ESP32-S3-WROOM-2，COM6/CH343；发布固件重建 + 标准 4.0-embed 权重；
+  每次测试前默认 DTR/RTS 硬复位清上下文）：
+
+| 提示 | prompt / gen | prefill | decode | decode-only | ms/token | ctx |
+|---|---:|---:|---:|---:|---:|---:|
+| 你好 | 9 / 8 | 3380 ms | 3847 ms | **2.08 tok/s** | 481 | 19/2048 |
+| 用三句话描述春天。 | 14 / 28 | 5214 ms | 13681 ms | **2.05 tok/s** | 489 | 44/2048 |
+
+- 复测与 A/B（均硬复位，`logs/board_chat_com6_*.txt`）：重建 `-O2` 固件（sha `BDA6D00E…`）
+  5215/13681 ms/2.05，确认可复现；`-O3`（291,984 B，3 次）5201–5202/13580–13581 ms/2.06
+  → decode 仅快 101 ms（**-0.74%**），但 +672 B 并牵动体积/基线文档，**不采用**；
+  `-O3 -funroll-loops`（297,952 B）2.05；8 累加器 GEMV（292,160 B）1.83（慢 11%），均回退。
+  最终恢复 `-O2`，固件/基线与原发布一致（291,312 B）。
+- 上下文长度影响（非正式连测，`--no-reset` 会保留上下文）：ctx 44 → 83 → 112 时
+  decode-only 约 2.05 → 1.99 → 1.94 tok/s；比较速度必须说明 ctx 与是否复位。
+- 复现/证据：`logs/board_bench_baseline_com6.txt`、`logs/board_chat_com6_test.log`、
+  `logs/board_chat_com6_o2_restored.txt`、`logs/board_chat_com6_o3_hw1.txt`/`_hw2.txt`、
+  `outputs/board_feng_30m_o3_291984.bin`（O3 留档，不采用）、`outputs/board_feng_30m_rebuild_291312.bin`。
 
 ## 代码审查修复第二批（2026-10-25）
 

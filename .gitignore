@@ -105,6 +105,21 @@ v4/4.0-20261018D/
 v4/ternary_*/
 # 板端 hybrid 候选（B + v3.19 embedding）
 v4/hybrid_*/
+# ---- v5/ 发布权重目录（权重走 HF/Release，不进 git；模型卡放 v5/MODEL_CARD.md）----
+v5/5.0/
+# ---- v5 训练链路与板端候选扫描的本机产物（权重/检查点/重复配置，不入库）----
+# v5 PC 权重来自 v4/mlp_a1.5 -> v5/5.0；板端 5.0-embed 来自 v4/hybrid_B_embv5m12。
+# 这些目录只用于复现/筛选，评测结论在 eval/，过程在 docs/CHANGELOG.md 与 docs/board-qat-5.0.md。
+v4/mix_*/
+v4/old3new1_*/
+v4/patch_qwen4/
+v4/retr_qwen4*/
+v4/retr_recover_old/
+v4/warm_mix_*/
+v4/int_*/
+v4/mlp_*/
+v4/sel_*/
+v4/board5_*/
 # 已删除的 moe 实验分支留下的本机产物
 v4/moe_*/
 phone/android/app/build/
@@ -122,6 +137,8 @@ pc/msvc_obj/
 pc/mingw_obj/
 # 本地临时验证目录（模糊测试夹具、探针、编译器探测；随时可删）
 .cache/
+# 一次性探索脚本、代码审查报告与实验临时输出（正式证据在 eval/ 与 logs/，不在这里）
+outputs/
 
 # 日志：只保留文档里引用过的证据日志（约 150 个，已跟踪的不受本规则影响）。
 # 其余运行日志/构建日志不入库——历史上 logs/ 跟踪了 695 个文件，其中 547 个

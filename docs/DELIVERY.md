@@ -3,20 +3,23 @@
 版本演进与完整实测见 [`CHANGELOG.md`](CHANGELOG.md)，横向对比见 [`COMPARISON.md`](COMPARISON.md)，
 使用步骤见 [`USAGE.md`](USAGE.md)。
 
-> **当前交付（2026-10-18 更新）**
+> **当前交付（2026-12-16 更新，v5.0 正式发布）**
 >
-> **PC 4.0 已定版，手机/ESP32 4.0-embed 已发布**：PC 权重 + 引擎是 4.0 的；
-> 4.0-embed 由测试版 `4.0-20261018H` 发布，Q4 网关 27/27 + 4/4（见 CHANGELOG 4.0-embed 节）。
+> **代码发布 v5.0，ESP32 发布权重 = 5.0-embed；PC 发布权重 = `v5/5.0`；引擎 = v5.0（严格 C23、四个 tool）**。
+> v5.0 在 v4.0 之后做了 Qwen4 教师重生成与混合数据调优：PC 七项合计 291 → **296**、两套 val PPL 均更好；
+> 板端 PPL-old 102.99 → **95.43**、heldout200 85 → **86**、mt-suite raw 7/10 → **8/10**。
+> **5.0-embed 的 longctx 107/128 比 4.0-embed 的 108 少 1 题**——如实记录，不宣称超过旧板端长文。
+> 上一版 **v4.0**（`4.0-embed` + 引擎 v4.0 + PC 权重 `v4/patch_name_e5_lr5e-6`）自 v5.0 起退为历史/对照基线。
 >
 > | 项目 | 状态 |
 > |---|---|
-> | PC 权重（**4.0**） | `v4/patch_name_e5_lr5e-6`（fp32）：留出 **18/30**、第二套 **16/30**（strict-v7）、探针 40/42、范围 10/10、针检索 **103/128**（32k **20/32**，token 精确）、拒答 **64/64** |
-> | PC 权重（历史，SFT 起点） | **v3.19**（收在 `v4/base/`）：范围 10/10、探针 42/42、单类别检索 **106/128**（token 精确）、记忆 23/24、留出 17/30（strict-v7） |
-> | 手机/ESP32 权重 | **4.0-embed**（导出在 `board/model_export_4.0-embed/`）：Q4 权重 + q2 KV，矩阵 27/27 + 4/4、PPL 102.99、留出 200 85、长文 108/128 |
-> | 引擎 | **v4.0 / 严格 C23**（嵌入式核心；PC 侧 C++23 + CUDA）|
-> | 板端固件 | q2 block8 / 2048 ctx，app **282,544 B**（比 C 版基线小 24,848 B），**2.33 tok/s**（短上下文/短回复的最佳值；逐 token 随上下文变化） |
-> | tool | 算式 / 时间 / 随机数 / 记忆，板内确定性回答（0.5 s），板端 tool **13/13**、记忆 **24/24** |
-> | Release | `feng-30m-v4.0-release.zip`、`feng-30m-v4.0-embed-release.zip`、`feng-30m-v4.0-engine.zip`、`feng-30m-v4.0-embed-firmware.zip` |
+> | PC 权重（**5.0**） | `v5/5.0`（= `v4/mlp_a1.5` 的发布副本，HF 格式 fp32）：留出 **18/30**、第二套 **16/30**（strict-v7）、探针 40/42、范围 10/10、身份 12/12、heldout200 **94/200**、针检索 **106/128**（32k 20/32，token 精确）、拒答 64/64；七项合计 **296**；旧/新 val PPL **50.766 / 79.289** |
+> | PC 权重（历史） | 4.0 = `v4/patch_name_e5_lr5e-6`（七项 291、长文 103/128、PPL 51.199 / 82.546）；v3.19 收在 `v4/base/`（留出 17/30、单类别检索 106/128、记忆 23/24） |
+> | ESP32 发布权重 | **5.0-embed**（`board/model_export_5.0-embed/`，源 `v4/hybrid_B_embv5m12`）：Q4 权重 + q2 KV；32 题矩阵 27/27 + 1(自由) + 召回 4/4、PPL 95.43、h1 19/30、h2 15/30、heldout200 86/200、longctx **107/128**（28/28/26/25）、mt-suite raw 8/10 · 11/12 · 9/10 |
+> | 引擎 | **v5.0 / 严格 C23**（在 v4.0 引擎基础上含 2026-10/12 的安全、稳定性、验收修复；嵌入式核心，PC 离线验证侧 C++23 + CUDA） |
+> | 板端固件 | q2 block8 / 2048 ctx，app **291,312 B**（与 4.0 发布固件同字节数；比 C 版基线小 16,080 B），板端 decode **2.05–2.08 tok/s**（ctx 19–42） |
+> | tool | 算式 / 时间 / 随机数 / 记忆，板内确定性回答（0.5 s）；板端实测 tool **13/13**、记忆 **24/24**、多轮 **10/10**（同一套 5.0-embed + 引擎 v5.0 固件） |
+> | Release | `feng-30m-v5.0-release.zip`、`feng-30m-v5.0-embed-release.zip`、`feng-30m-v5.0-engine.zip`、`feng-30m-v5.0-embed-firmware.zip` |
 >
 > **权重也可以直接从模型平台取**（不用解压 Release 包）：
 > [Hugging Face](https://huggingface.co/jiaheng0815/feng-30m) ·
@@ -32,23 +35,36 @@
 
 ## 1. 当前能力快照
 
-| 维度 | v3.19（PC） | 4.0-embed（手机/ESP32，q2/2048） |
-|---|---|---|
-| 日常对话探针 42 题 | **42/42** | —（板端抽测工具/记忆/身份） |
-| 身份 / 范围评测 | 12/12 / 10/10 | 身份序列 8/8（引擎记忆 tool） |
-| 针检索（每长度 32 题，token 精确） | 单类别 28/28/26/24 = **106/128**；多类别 105 是旧口径未重测 | **108/128**（32k 24/32） |
-| 记忆（24 题 / 板上 24 题） | 23/24 | **24/24** |
-| 留出 30 题（第一套 / 第二套，strict-v7） | 17/30 / 15/30 | 19/30 / 15/30 |
-| 32 题矩阵 + 算术子集 | — | **27/27+4/4**、**21/21**（tool） |
-| 标准英文基准（0-shot） | SciQ 73.80、PIQA 53.37、其余贴近随机 | 不适用（板端不跑英文基准） |
+| 维度 | v3.19（PC 离线验证，历史） | 4.0-embed（ESP32，历史） | **5.0-embed（ESP32，当前）** |
+|---|---|---|---|
+| 日常对话探针 42 题 | **42/42** | —（板端抽测工具/记忆/身份） | —（板端抽测工具/记忆/身份） |
+| 身份 / 范围评测 | 12/12 / 10/10 | 身份序列 8/8（引擎记忆 tool） | 沿用引擎记忆 tool（板端多轮 **10/10**） |
+| 针检索（每长度 32 题，token 精确） | 单类别 28/28/26/24 = **106/128**；多类别 105 是旧口径未重测 | **108/128**（29/28/27/24） | **107/128**（28/28/26/25） |
+| 记忆（24 题 / 板上 24 题） | 23/24 | **24/24** | **24/24** |
+| 留出 30 题（第一套 / 第二套，strict-v7） | 17/30 / 15/30 | 19/30 / 15/30 | 19/30 / 15/30 |
+| 冻结留出 200 题 | 83/200 | 85/200 | **86/200** |
+| 32 题矩阵 + 算术子集 | — | **27/27 + 4/4**、**21/21**（tool） | **27/27 + 1(自由) + 召回 4/4**、**21/21**（tool） |
+| 多轮回归（PC 模拟固件） | — | 7/10 · 8/12 · 9/10 | **8/10 · 11/12 · 9/10** |
+| 标准英文基准（0-shot） | SciQ 73.80、PIQA 53.37、其余贴近随机 | 不适用（板端不跑英文基准） | 不适用（板端不跑英文基准） |
 
-**v4.0 PC 最终权重**（`v4/patch_name_e5_lr5e-6`）的对应数字：留出 **18/30 + 16/30**（strict-v7）、
-探针 40/42、针检索 **103/128**（32k 20/32）、拒答 **64/64** —— 见 `eval/h1_patch_name_e5_lr5e-6.json`、
+**v5.0 PC 发布权重**（`v5/5.0`）的对应数字：留出 **18/30 + 16/30**（strict-v7）、探针 40/42、范围 10/10、
+身份 12/12、heldout200 **94/200**、针检索 **106/128**（32k 20/32）、拒答 **64/64**、七项合计 **296**、
+旧/新 val PPL **50.766 / 79.289** —— 见 `eval/mlp_a1.5_h1.json`、`eval/mlp_a1.5_h2.json`、
+`eval/mlp_a1.5_probe.json`、`eval/mlp_a1.5_scope.json`、`eval/mlp_a1.5_identity.json`、
+`eval/mlp_a1.5_heldout200.json`、`eval/longctx32_mlp_a1.5.json`、`eval/ppl_mlp_a1.5_oldval.json`、
+`eval/ppl_mlp_a1.5_newval.json`。
+
+**v4.0 PC 离线验证最终权重**（`v4/patch_name_e5_lr5e-6`，历史）的对应数字：留出 **18/30 + 16/30**（strict-v7）、
+探针 40/42、针检索 **103/128**（32k 20/32）、拒答 **64/64**、七项 291 —— 见 `eval/h1_patch_name_e5_lr5e-6.json`、
 `eval/h2_patch_name_e5_lr5e-6.json`、`eval/longctx32_v4final.json`。
 
-数字出处：`eval/v3_19pc4_*.json`、`eval/longctx32_v319.json`、`eval/heldout2_*.json`、
-`eval/lm_eval_feng_v3_19_pc4.json`、`logs/pc_kv_suite32_v3_19b6_q2b8.txt`、
-`logs/board_tools_cpp23_q2_final.txt`、`logs/board_memory_cpp23_q2_final12.txt`。
+数字出处：v5.0 的 PC 口径见上列 `eval/mlp_a1.5_*`、`eval/longctx32_mlp_a1.5.json`、`eval/ppl_mlp_a1.5_*`；
+板端 5.0-embed 的 PC 口径见 `eval/ppl_board5_embv5m12.json`、`eval/h1_board5_embv5m12.json`、
+`eval/h2_board5_embv5m12.json`、`eval/heldout200_board5_embv5m12.json`、
+`eval/longctx32_v4_hybrid_B_embv5m12.json`、`logs/pc_kv_suite32_5try_embv5m12.txt`、`logs/mt_suite_embv5m12.txt`；
+v3.19 / 4.0 历史见 `eval/v3_19pc4_*.json`、`eval/longctx32_v319.json`、`eval/longctx32_v4final.json`、
+`eval/lm_eval_v4_pn5_*.json`、`logs/pc_kv_suite32_v3_19b6_q2b8.txt`、`logs/board_tools_cpp23_q2_final.txt`、
+`logs/board_memory_cpp23_q2_final12.txt`、`docs/board-qat.md`。
 
 ## 2. 版本要点（完整链条见 CHANGELOG）
 
@@ -64,10 +80,12 @@
 | v3.15~v3.16 | 身份上下文锚点 / 板端串名修复（p4–p7 确认为容量边界） | ≈数 M |
 | v3.17 | 引擎记忆 tool：可枚举问答确定性回答 | 0（引擎改动） |
 | v3.19 | 440 条定向教师数据末 2 层 15ep（历史 PC 权重 / 4.0 SFT 起点） | ≈12M |
-| **v3.20** | **序列数数 + 统一采样器 + C++23 迁移 + 体积/性能优化 + 标准基准** | 0（引擎改动） |
+| **v3.20** | **序列数数 + 统一采样器 + C++23 迁移 + 体积/性能优化 + 标准基准**（历史） | 0（引擎改动） |
+| **v4.0** | **引擎全面升级**：严格 C23 核心（板端/PC 同源）+ 记忆 NVS 持久化 + 编辑器代码提示；ESP32 `4.0-embed`、PC `v4/patch_name_e5_lr5e-6`（七项 291） | SFT 38,298 条 + 检索回放 + 160 条名字补丁 |
+| **v5.0** | **当前发布**：Qwen4 重生成 + 旧教师 50/50 混合 → soup → 检索回放 → MLP 差量 **`v5/5.0`**；板端 **5.0-embed**（embedding 0.88/0.12 混合）；七项 **296**、板端 PPL **95.43** | 混合 SFT 73,910 条 + 检索回放 + 差量缩放（无新全参再训练） |
 
 每阶段超参、loss、耗时、峰值显存见 [`CHANGELOG.md`](CHANGELOG.md) 对应小节；
-训练脚本见 `scripts/`（`v2_train.py`、`v3_train.py`、`v3_7_kv_qat.py`、`v3_6_sft_patch.py` 等）。
+v5.0 的完整链路见 [`v4-pipeline.md`](v4-pipeline.md) 与 [`board-qat-5.0.md`](board-qat-5.0.md)。
 
 ## 3. 硬件与系统配置
 
@@ -98,25 +116,27 @@
    → 两半串行（1.00x）。改为发任务期间临时抬高主任务优先级 → **1.89x**（换 LUT 内核后 1.93x）。
 5. Q4 内层循环单累加器串行依赖 → 拆 4 个累加器。
 
-### 3.3 烧录（COM20 = CH343；COM19 = 原生 USB-JTAG）
+### 3.3 烧录（本机 5.0-embed 实测/验收端口 = COM6；旧记录里的 CH343 COM20、原生 USB-JTAG COM19 为历史）
 
 ```powershell
 $py='python'    # 换成带 esptool 的解释器
-# 固件（首次烧录，或改过 sdkconfig/分区表之后）
-& $py -m esptool --chip esp32s3 --port COM20 -b 921600 write_flash `
+# 固件（首次烧录，或改过 sdkconfig/分区表之后）：v5.0 发布固件 board/build/feng_30m.bin（291,312 B）
+& $py -m esptool --chip esp32s3 --port COM6 -b 921600 write_flash `
    0x0 build\bootloader\bootloader.bin 0x8000 build\partition_table\partition-table.bin `
    0x10000 build\feng_30m.bin
-# 换模型只需这两条
-& $py -m esptool --chip esp32s3 --port COM20 -b 921600 write_flash 0x110000  model_export_4.0-embed\model.bin
-& $py -m esptool --chip esp32s3 --port COM20 -b 921600 write_flash 0x1000000 model_export_4.0-embed\tokenizer.bin
+# 换模型只需这两条（当前发布权重 = 5.0-embed）
+& $py -m esptool --chip esp32s3 --port COM6 -b 921600 write_flash 0x110000  model_export_5.0-embed\model.bin
+& $py -m esptool --chip esp32s3 --port COM6 -b 921600 write_flash 0x1000000 model_export_5.0-embed\tokenizer.bin
 ```
+
+> 本机 5.0-embed 的烧录与板端验收全部用 **COM6**；旧记录里的 COM19/COM20 是历史端口（换机器以设备管理器为准）。
 
 对话测试：
 
 ```powershell
-python scripts\esp32_chat.py --port COM20 --question "你是谁？"
-python scripts\esp32_multi.py --port COM20          # 多轮稳定性（默认每题 \reset）
-python scripts\esp32_memory.py --port COM20 --n 12  # 记忆 12 组
+python scripts\esp32_chat.py --port COM6 --question "你是谁？"
+python scripts\esp32_multi.py --port COM6          # 多轮稳定性（默认每题 \reset）
+python scripts\esp32_memory.py --port COM6 --n 12  # 记忆 12 组
 ```
 
 启动日志自带自检：mmap 带宽、双核 GEMV 加速比、KV 配置、tokenizer 自检（`你好` → id 5331）。
@@ -127,21 +147,23 @@ python scripts\esp32_memory.py --port COM20 --n 12  # 记忆 12 组
   贪婪解码逐字记录；**改内核后逐字对比**。
 - PC 端：`pc_check`（logits MATCH）+ `pc\verify_c_vs_torch.py` → fp32 路径要求
   `C vs torch(Q4) max|diff| = 0.0000`。
-- PC 32 题矩阵：位精确改动要求**逐字节**一致；数值改动要求 27/27+4/4 且给出差异量级。
-- 一键回归：`python tools\check_all.py`（文档 → 构建 → 单测 → 矩阵 → 位精确）。
-- 板端回归：`scripts\esp32_multi.py`（多轮）、`esp32_memory.py`（记忆 12 组）、
+- PC 32 题矩阵：位精确改动要求**逐字节**一致；数值改动要求 27/27 + 1(自由) + 召回 4/4 且给出差异量级。
+- 一键回归：`python tools\check_all.py`（文档 → 构建 → 单测 → 矩阵 → 位精确；默认模型 `board/model_export_5.0-embed`，`--require-model` 缺模型即失败）。
+- 板端回归：`scripts\esp32_multi.py`（多轮）、`esp32_memory.py`（记忆 24 题）、
   `esp32_tool_test.py`（tool 13 项）。
 
 ## 5. 模型交付物与发布约定
 
 - 主仓库只放代码与文档；权重/二进制（`*.safetensors`、`*.gguf`、`*.npy`、`*.bin`）与
   数据集由 `.gitignore` 排除，随 Release 发布（清单见 README 的"下载"节）。
+- v5.0 四个包：`feng-30m-v5.0-release.zip`（PC 权重 + 两套教师数据）、`feng-30m-v5.0-engine.zip`、
+  `feng-30m-v5.0-embed-release.zip`（5.0-embed）、`feng-30m-v5.0-embed-firmware.zip`（固件 + 模型）。
 - 开源数据集只含**教师蒸馏数据**（提示词与教师输出）；本地脚本生成的多轮/补丁/运算数据
   不进 Release 包（可复现，脚本在 `scripts/`）。
 - 代码与权重均为 **Apache-2.0**（`LICENSE`）。
 - 模型权重、训练产物一旦覆盖无法回滚，删除或覆盖已有模型目录前必须先向用户确认。
 
-## 6. PC 端速度基准（v3.6 权重，2026-10-03 实测；技术档案）
+## 6. PC 端速度基准（v3.6 权重，2026-10-03 实测；历史技术档案）
 
 | 运行方式 | prefill | 生成（tg64） | 每 token | 相对 ESP32 |
 |---|---|---|---|---|
@@ -159,7 +181,7 @@ python scripts\esp32_memory.py --port COM20 --n 12  # 记忆 12 组
 - 换 LUT 内核后 PC 单线程 ~159 tok/s（板端同款内核），llama.cpp 多线程仍快约 7x（向量化 kernel），
   对应到 ESP32 就是 PIE SIMD 的优化空间。
 
-## 7. 设备端优化档案（2026-10-02 ~ 10-05）
+## 7. 设备端优化档案（2026-10-02 ~ 10-05；历史技术档案）
 
 | 改动 | 内容 | 实测 |
 |---|---|---|
@@ -192,9 +214,19 @@ python scripts\esp32_memory.py --port COM20 --n 12  # 记忆 12 组
 理论天花板：每 token 读 14.93 MB ÷ 108.3 MB/s = **138 ms → 同架构最多 ~7.2 tok/s**；
 现在 938 ms 里绝大部分是计算，标量路径没有剩余空间。
 
+> 2026-12-14 复核：现行固件 decode-only 统计为 **2.05–2.08 tok/s**（ctx 19–44，硬复位）；
+> 本节的 2.33/938 ms 是旧 pos/total 统计（含 prefill），保留为历史。
+> v5.0（5.0-embed）的板端速度：**2.05–2.08 tok/s**（decode-only，ctx 19–42；`logs/board_speed_v5_hello.txt`、`logs/board_speed_v5_spring.txt`），与 4.0-embed 持平。
+
 ## 8. 下一步（若要继续提升）
 
-1. **模型**：同尺寸继续堆预训练 token（续训实验见 CHANGELOG v3.20 节），或换更大模型。
-2. **数据**：教师数据从 1.4k 扩大到 1–2 万条（27B 教师 8 并发约 12.8 tok/s）。
+1. **模型**：v5.0 用旧/新教师混合数据 + 检索回放 + MLP 差量缩放把 PC 七项做到 296（+5）、
+   板端 PPL-old 做到 95.43；30M 的容量边界仍在（多轮「你我」分辨、32k 命中 20/32、
+   板端长文 107/128 比 4.0-embed 少 1 题）。下一步同尺寸继续堆预训练 token，或换更大模型。
+2. **数据**：教师数据已是旧教师 34,143 + Qwen4 31,245 两套；**单独用 Qwen4 重训是负结果**，
+   混合路线（旧 4.0 × 0.75 + Qwen4 混合候选 × 0.25）才有效——继续做配比与混合策略，
+   而不是单纯换教师。
 3. **嵌入式**：注意力/权重仍是瓶颈；PIE 已证伪，可行的只有换芯片（带 NPU）或进一步量化。
-4. **评测**：把标准基准扩展到 v1/v2/v3 全代（当前只有 v3.19/pc4）。
+   5.0-embed 是 embedding 混合路线，非 embedding 差量（a0.10/a0.20）长文只有 3/4，已淘汰。
+4. **评测**：标准基准目前只有 SciQ / PIQA 两项，且 v5.0 未重跑；留出 200 题冻结、只用于发版对比；
+   留出 30 题（两套）已是开发/选型集，只作版本对比，不当无偏泛化分数。

@@ -13,7 +13,7 @@
 
     1. 确认生成器已经跑完（data/ 下两份 jsonl 加起来达到提示词池规模），
        避免误杀还在写的任务。没跑完时除非 -Force，否则直接退出。
-    2. 停掉生成器与教师服务（ninfer-serve）。
+    2. 停掉生成器与教师服务（Qwen4/Basalt 的 serve.server 进程链，或旧 ninfer-serve）。
     3. 轮询 nvidia-smi，等显存回落到阈值以下。
     4. 明确报告「可以开训练」或「还有残留，别开」，并列出还在占卡的进程。
 
@@ -40,8 +40,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $prompts = Join-Path $root 'data/v4_prompts.jsonl'
-$outJsonl = Join-Path $root 'data/v4_teacher.jsonl'
-$rejJsonl = Join-Path $root 'data/v4_rejects.jsonl'
+$outJsonl = Join-Path $root 'data/qwen4_teacher.jsonl'
+$rejJsonl = Join-Path $root 'data/qwen4_rejects.jsonl'
 
 function Get-UsedMiB {
     $v = (& nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits) -join ''
@@ -62,13 +62,18 @@ Write-Host ("  当前已用 {0:N0} MiB" -f $before)
 $gen = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
        Where-Object { $_.CommandLine -and $_.CommandLine -like '*v4_teacher_gen*' }
 
-if ($gen) {
-    $nPrompt = (Get-Content $prompts -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
-    $nOk = (Get-Content $outJsonl -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
-    $nRej = (Get-Content $rejJsonl -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
-    $done = $nOk + $nRej
-    $pct = if ($nPrompt) { $done / $nPrompt * 100 } else { 0 }
+$nPrompt = (Get-Content $prompts -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
+$nOk = (Get-Content $outJsonl -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
+$nRej = (Get-Content $rejJsonl -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
+$done = $nOk + $nRej
+$pct = if ($nPrompt) { $done / $nPrompt * 100 } else { 0 }
 
+if (-not $nPrompt -and -not $Force) {
+    Write-Host ("  ✗ 找不到提示词文件：{0}" -f $prompts) -ForegroundColor Red
+    exit 1
+}
+
+if ($gen) {
     Write-Host ("  生成器 PID {0} 仍在运行：已完成 {1:N0}/{2:N0}（{3:N1}%）" -f `
                 $gen.ProcessId, $done, $nPrompt, $pct)
 
@@ -84,15 +89,25 @@ if ($gen) {
     Write-Host ("  停止生成器 {0} …" -f $gen.ProcessId)
     Stop-Process -Id $gen.ProcessId -Force -ErrorAction SilentlyContinue
 } else {
-    Write-Host '  生成器：未在运行（可能已经跑完）'
+    Write-Host ("  生成器：未在运行；已完成 {0:N0}/{1:N0}（{2:N1}%）" -f $done, $nPrompt, $pct)
+    if ($done -lt $nPrompt -and -not $Force) {
+        Write-Host '  ✗ 数据还没跑完，而且生成器已不在运行——先查日志/重启生成，别急着切。' -ForegroundColor Yellow
+        Write-Host '    确实要强行切：加 -Force' -ForegroundColor Yellow
+        exit 1
+    }
 }
 
 # ---------- 2. 停教师服务 ----------
-$nin = Get-Process -Name 'ninfer-serve' -ErrorAction SilentlyContinue
-if ($nin) {
-    foreach ($p in $nin) {
-        Write-Host ("  停止教师服务 {0}…" -f $p.Id)
-        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+# 当前 Qwen4 教师是 Basalt 的进程链（basalt.exe serve → python -m serve.server → … →
+# basalt.exe --serve）；旧 27B 教师是 ninfer-serve，一并兼容。
+$teachers = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.Name -eq 'ninfer-serve.exe' -or
+    ($_.CommandLine -and $_.CommandLine -match 'Basalt-Qwen4|serve\.server')
+})
+if ($teachers.Count -gt 0) {
+    foreach ($p in $teachers) {
+        Write-Host ("  停止教师服务 {0}（PID {1}）…" -f $p.Name, $p.ProcessId)
+        Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
     }
 } else {
     Write-Host '  教师服务：未在运行'

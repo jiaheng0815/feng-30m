@@ -98,7 +98,8 @@ def check_structure() -> None:
             else:
                 hit = any((base / cand).exists() for base in probes)
             if not hit:
-                if normalize(cand) not in tracked and is_local_artifact(cand):
+                removed_phone = normalize(cand).startswith("phone/")
+                if (normalize(cand) not in tracked or removed_phone) and is_local_artifact(cand):
                     continue            # 本机权重/日志/exe，干净 clone 里允许缺
                 fail.append(f"{rel}: 引用了不存在的路径 {s}")
 
@@ -1125,17 +1126,17 @@ def _check_facts_legacy() -> None:
         elif p.exists():
             print(f"    {label}（与文档一致）")
 
-def _check_facts_v4() -> None:
-    """v4.0 事实层：参数量/固件体积/教师数据条数/最终留出/标准基准。"""
-    cfg_p = ROOT / "v4" / "base" / "config.json"
+def _check_facts_v5() -> None:
+    """v5.0 事实层：参数量/固件体积/两套教师数据/最终留出/标准基准。"""
+    cfg_p = ROOT / "v5" / "5.0" / "config.json"
     if cfg_p.exists():
         cfg = json.loads(cfg_p.read_text(encoding="utf-8"))
         want = f"{_params(cfg) / 1e6:.2f}M"
         texts = {p: p.read_text(encoding="utf-8") for p in (
-            ROOT / "README.md", ROOT / "AGENTS.md", ROOT / "v4" / "base" / "MODEL_CARD.md")
+            ROOT / "README.md", ROOT / "AGENTS.md", ROOT / "v5" / "MODEL_CARD.md")
             if p.exists()}
         if not all(want in t for t in texts.values()):
-            fail.append(f"v4 参数量：实际 {want}，README/AGENTS/MODEL_CARD 未全部写对")
+            fail.append(f"v5 参数量：实际 {want}，README/AGENTS/v5 MODEL_CARD 未全部写对")
 
     fw = ROOT / "board" / "build" / "feng_30m.bin"
     if fw.exists():
@@ -1147,22 +1148,32 @@ def _check_facts_v4() -> None:
         needle = f"{size:,} B"
         missing = [p.name for p, t in texts.items() if needle not in t]
         if missing:
-            fail.append(f"v4 固件体积：实际 {needle}，这些文档没写对：{', '.join(missing)}")
+            fail.append(f"v5 固件体积：实际 {needle}，这些文档没写对：{', '.join(missing)}")
 
-    teacher = ROOT / "data" / "v4_teacher.jsonl"
-    if teacher.exists():
+    for fname in ("v4_teacher.jsonl", "qwen4_teacher.jsonl"):
+        teacher = ROOT / "data" / fname
+        if not teacher.exists():
+            continue
         n = sum(1 for _ in teacher.open(encoding="utf-8"))
-        if str(n) not in (ROOT / "README.md").read_text(encoding="utf-8") and \
-           f"{n:,}" not in (ROOT / "README.md").read_text(encoding="utf-8"):
-            fail.append(f"v4 教师数据：实际 {n} 条，README 未写对")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        if str(n) not in readme and f"{n:,}" not in readme:
+            fail.append(f"v5 教师数据：{fname} 实际 {n} 条，README 未写对")
         usage = ROOT / "docs" / "USAGE.md"
         if usage.exists() and f"{n:,}" not in usage.read_text(encoding="utf-8"):
-            fail.append(f"v4 教师数据：实际 {n:,} 条，USAGE 未写对（不要写提示词总数）")
+            fail.append(f"v5 教师数据：{fname} 实际 {n:,} 条，USAGE 未写对（不要写提示词总数）")
+    rejects = ROOT / "data" / "qwen4_rejects.jsonl"
+    if rejects.exists():
+        rn = sum(1 for _ in rejects.open(encoding="utf-8"))
+        if f"{rn:,}" not in (ROOT / "README.md").read_text(encoding="utf-8") and \
+           f"{rn:,}" not in (ROOT / "docs" / "USAGE.md").read_text(encoding="utf-8"):
+            fail.append(f"v5 教师数据：Qwen4 拒答实际 {rn:,} 条，README/USAGE 都未写")
 
-    for f, key in ((ROOT / "eval" / "h1_patch_name_e5_lr5e-6.json", "18/30"),
-                   (ROOT / "eval" / "h2_patch_name_e5_lr5e-6.json", "16/30")):
-        if f.exists() and key not in (ROOT / "README.md").read_text(encoding="utf-8"):
-            fail.append(f"v4 留出：{f.name} 的 strict-v7 结果是 {key}，README 未写对")
+    for f in (ROOT / "eval" / "mlp_a1.5_h1.json", ROOT / "eval" / "mlp_a1.5_h2.json"):
+        if f.exists():
+            d = json.loads(f.read_text(encoding="utf-8"))
+            key = f"{d.get('ok', d.get('correct'))}/{d.get('n', d.get('total'))}"
+            if key not in (ROOT / "README.md").read_text(encoding="utf-8"):
+                fail.append(f"v5 留出：{f.name} 的结果是 {key}，README 未写对")
 
     bench = ROOT / "eval" / "lm_eval_v4_pn5_2026-10-17T15-42-09.162846.json"
     if bench.exists():
@@ -1171,7 +1182,7 @@ def _check_facts_v4() -> None:
         piqa = d["piqa"]["acc_norm,none"] * 100
         comp = (ROOT / "docs" / "COMPARISON.md").read_text(encoding="utf-8")
         if f"{sciq:.2f}" not in comp or f"{piqa:.2f}" not in comp:
-            fail.append(f"COMPARISON：v4.0 标准基准应为 SciQ {sciq:.2f} / PIQA {piqa:.2f}")
+            fail.append(f"COMPARISON：标准基准应为 SciQ {sciq:.2f} / PIQA {piqa:.2f}")
 
 
 def check_facts() -> None:
@@ -1181,7 +1192,7 @@ def check_facts() -> None:
     针对旧产物的核验没有对象可查——**明确跳过并说明**，比让它在干净 clone 上
     直接抛 FileNotFoundError 好。文本类核验（不依赖旧产物）照常执行。
 
-    v4 的核验见 `_check_facts_v4()`（参数量 / 固件体积 / 教师数据 / strict-v7
+    v5 的核验见 `_check_facts_v5()`（参数量 / 固件体积 / 两套教师数据 /
     留出 / 标准基准），不依赖已删除的旧产物。
     """
     if (ROOT / "archive").exists() or (ROOT / "v2").exists():
@@ -1190,9 +1201,9 @@ def check_facts() -> None:
         print("[2] 事实检查（历史产物核验已跳过）")
         print("    v1/v2/v3 的模型产物已删除，针对它们的参数量/GGUF/各版评测核验无对象可查")
         print("    需要时从 GitHub Release 取回旧产物，本节自动恢复")
-        print("    v4 核验单独执行（参数量 / 固件体积 / 教师数据 / strict-v7 留出 / 标准基准）")
+        print("    v5 核验单独执行（参数量 / 固件体积 / 两套教师数据 / 留出 / 标准基准）")
     _check_wording()
-    _check_facts_v4()
+    _check_facts_v5()
 
 
 def _check_wording() -> None:
@@ -1223,30 +1234,33 @@ def _check_wording() -> None:
     print(f"    检索 SFT loss 序列 {'/'.join(want_loss)}（与 summary.json 一致）")
 
     # --- 当前版本口径：防止 README/USAGE/DELIVERY 回潮到旧版本或旧指引 ---
-    current_docs = [ROOT / "README.md", ROOT / "AGENTS.md",
+    current_docs = [ROOT / "README.md", ROOT / "README_CN.md", ROOT / "AGENTS.md",
                     ROOT / "docs" / "USAGE.md", ROOT / "docs" / "DELIVERY.md",
                     ROOT / "docs" / "COMPARISON.md"]
     stale_claims = ("板端用 v3.16-embed", "板端用 v3.14-embed", "板端用 v3.13-embed",
                     "PC 用 v3.14", "PC 用 v3.13", "最终版 v3.6", "--model weights\\hf",
                     "c-engine-model-v3.16-embed", "c-engine-model-v3.19-embed",
                     "feng-30m-v3.19-release.zip", "feng-30m-v3.19-embed-firmware.zip",
-                    "feng-30m-v3.19-engine.zip")
+                    "feng-30m-v3.19-engine.zip",
+                    "当前 ESP32 权重（4.0-embed）", "当前 ESP32 权重 = 4.0-embed",
+                    "当前仍是 4.0-embed", "4.0-embed 是当前")
     for doc in current_docs:
         t = doc.read_text(encoding="utf-8")
         rel = doc.relative_to(ROOT)
         for bad in stale_claims:
             if bad in t:
                 fail.append(f"{rel}: 出现旧版本口径「{bad}」"
-                            f"（当前 PC=4.0、手机/ESP32=4.0-embed、Release 包名 v4.0）")
-    # 当前手机/ESP32 版：4.0-embed（测试版 4.0-20261018H）；文档必须写清。
-    for doc in (ROOT / "README.md", ROOT / "docs" / "USAGE.md", ROOT / "docs" / "DELIVERY.md"):
+                            f"（当前 ESP32 权重=5.0-embed、PC 发布 v5/5.0、Release 包名 v5.0）")
+    # 当前 ESP32 版：5.0-embed；文档必须写清。
+    for doc in (ROOT / "README.md", ROOT / "README_CN.md",
+                ROOT / "docs" / "USAGE.md", ROOT / "docs" / "DELIVERY.md"):
         t = doc.read_text(encoding="utf-8")
-        if "4.0-embed" not in t:
-            fail.append(f"{doc.relative_to(ROOT)}: 未标注当前手机/ESP32 权重（4.0-embed）")
+        if "5.0-embed" not in t:
+            fail.append(f"{doc.relative_to(ROOT)}: 未标注当前 ESP32 权重（5.0-embed）")
     # v4.0 起**不再单独发行** "C 引擎预导出模型" 包：engine 包给源码、embed-release 包给
     # model.bin/tokenizer.bin，两者合起来已经够用；再发一份 MSVC 编的 .exe 只会把
     # 平台差异（Windows-only）伪装成"官方运行时"。所以这里检查四个包名有没有写全。
-    for doc in (ROOT / "README.md", ROOT / "docs" / "USAGE.md"):
+    for doc in (ROOT / "README.md", ROOT / "README_CN.md", ROOT / "docs" / "USAGE.md"):
         t = doc.read_text(encoding="utf-8")
         for pkg in ("-release.zip", "-engine.zip", "-embed-release.zip", "-embed-firmware.zip"):
             if pkg not in t:
@@ -1261,7 +1275,7 @@ def _check_wording() -> None:
             fail.append(f"logs/{fname}: 未记录「{needle}」")
         elif p.exists():
             print(f"    {label}（与日志一致）")
-    print("    当前版本口径（PC 4.0 / 手机/ESP32 4.0-embed；引擎 v4.0 严格 C23，与文档一致）")
+    print("    当前版本口径（ESP32 权重 5.0-embed；PC v5/5.0；引擎 v5.0 严格 C23，与文档一致）")
 
 
 def main() -> int:

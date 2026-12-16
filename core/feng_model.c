@@ -93,6 +93,8 @@ static const char *const kLayerTensorNames[11] = {
         /* 每个 tensor 必须完全落在文件镜像内；否则 ptr_of() 会指向 mmap
          * 窗口外，板端表现为 MMU fault，PC 端表现为越界读。 */
         if (d->offset > (uint64_t)size || d->nbytes > (uint64_t)size - d->offset) return -15;
+        /* fp16 tensor 在 ARM/Xtensa 上按 uint16_t* 消费，奇地址会产生未对齐访问。 */
+        if (d->dtype == FENG_DT_FP16 && (d->offset & 1u) != 0u) return -15;
         /* 已知 dtype 的 nbytes 与 shape 必须自洽。 */
         uint64_t elems = 0;
         if (d->shape[0] && d->shape[1]) {

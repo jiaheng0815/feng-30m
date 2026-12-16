@@ -9,8 +9,8 @@ C23 核心（`board/main/*.c`）要看见几十条 ESP-IDF 的 include 路径
 手写进 `c_cpp_properties.json` 一定会随 IDF 升级而失效；而 ESP-IDF 自己生成的
 `board/build/compile_commands.json` 里已经有**逐文件精确**的命令。
 
-本脚本把它的 `main/` 条目抽出来，补上 PC 驱动 / 手机引擎 / CUDA / Android JNI
-四组手工条目，合并成**一份**放仓库根：clangd 从被打开的文件逐级向上找
+本脚本把它的 `main/` 条目抽出来，补上 PC 离线验证驱动 / CUDA 后端
+两组手工条目，合并成**一份**放仓库根：clangd 从被打开的文件逐级向上找
 `compile_commands.json`，根目录是所有子树的共同祖先，一份就覆盖全部代码。
 
 生成物 `compile_commands.json` 不入库（是派生数据，且有几 MB）。
@@ -23,7 +23,7 @@ C23 核心（`board/main/*.c`）要看见几十条 ESP-IDF 的 include 路径
 前提
 ----
 固件侧需要先在 `board/` 下跑过一次 `idf.py build`；没有那次构建，
-固件条目会退化成"只有 -Imain"，其余四组不受影响。
+固件条目会退化成"只有 -Imain"，其余两组不受影响。
 """
 from __future__ import annotations
 
@@ -40,13 +40,11 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import paths  # noqa: E402  （和全项目一致：路径解析只走 scripts/paths.py）
 
-# v4.0 目录结构：core/ 是三家共用的 C23 核心，board/ 才是 ESP32 工程。
+# v4.0 目录结构：core/ 是板端与 PC 离线验证共用的 C23 核心，board/ 才是 ESP32 工程。
 # IDF 的组件目录必须叫 `main/`，所以固件专有文件在 board/main/，核心在 core/。
 CORE = ROOT / "core"
 BOARD = ROOT / "board" / "main"
 PC = ROOT / "pc"
-ENGINE = ROOT / "phone" / "engine"
-JNI = ROOT / "phone" / "android" / "app" / "src" / "main" / "cpp"
 IDF_CC = ROOT / "board" / "build" / "compile_commands.json"
 OUT = ROOT / "compile_commands.json"
 
@@ -57,22 +55,6 @@ Q2 = ["-DFENG_KV_Q2=1", "-DFENG_KV_Q2_BLOCK=8"]
 def _p(path: Path) -> str:
     """compile_commands.json 里一律用正斜杠：反斜杠在命令行里是转义字符。"""
     return path.as_posix()
-
-
-def find_msys2_include() -> Path | None:
-    """从 PATH 上的 gcc 反推 MSYS2 的 include 目录。
-
-    手机引擎的 `feng_smp.c` 用 pthread、`feng_phone.c` 用 semaphore.h，
-    在 Windows 上这些头由 MSYS2 的 ucrt64 提供（winpthreads）。
-    """
-    for exe in ("gcc", "g++", "cc"):
-        found = shutil.which(exe)
-        if not found:
-            continue
-        inc = Path(found).resolve().parent.parent / "include"
-        if (inc / "pthread.h").exists():
-            return inc
-    return None
 
 
 def find_cuda_include() -> Path | None:
@@ -95,20 +77,11 @@ def find_cuda_include() -> Path | None:
     return None
 
 
-def find_ndk() -> Path | None:
-    """可选的 Android NDK（只有手机端 JNI 层用得到 jni.h）。"""
-    for key in ("ANDROID_NDK_HOME", "NDK_HOME", "ANDROID_NDK_ROOT"):
-        v = os.environ.get(key)
-        if v and Path(v).is_dir():
-            return Path(v)
-    return None
-
-
 def idf_entries() -> tuple[list[dict], int]:
     """抽取 ESP-IDF 生成的 main/ 条目。
 
     保留 IDF 原始 `command` 字符串而不拆成 arguments：里面有
-    `-DIDF_VER=\\"v5.5.5-dirty\\"` 这类带转义的参数，自己拆一定拆错。
+    `-DIDF_VER=\\"v6.1.1\\"` 这类带转义的参数，自己拆一定拆错。
     """
     if not IDF_CC.exists():
         return [], 0
@@ -118,7 +91,7 @@ def idf_entries() -> tuple[list[dict], int]:
         print(f"  ! 读不了 {IDF_CC}: {exc}")
         return [], 0
 
-    # v4.0 起固件源码分两处：board/main/（固件专有）+ core/（三家共用）
+    # v4.0 起固件源码分两处：board/main/（固件专有）+ core/（板端与 PC 离线验证共用）
     dirs = {BOARD.resolve(), CORE.resolve()}
     out, skipped = [], 0
     for e in data:
@@ -145,7 +118,7 @@ def idf_entries() -> tuple[list[dict], int]:
 
 
 def manual_entries() -> list[dict]:
-    """四组手工条目：PC 驱动 / 手机引擎 / Android JNI / CUDA。"""
+    """两组手工条目：PC 离线验证驱动 / CUDA 后端。"""
     out: list[dict] = []
 
     def add(files: list[Path], argv: list[str], note: str) -> None:
@@ -164,33 +137,6 @@ def manual_entries() -> list[dict]:
         ["clang++", "-std=c++23", "-fno-exceptions", "-fno-rtti",
          "-fno-threadsafe-statics", "-O2", *Q2, f"-I{_p(CORE)}"],
         "pc")
-
-    # --- 手机引擎（C23 + pthread）------------------------------------------
-    msys2_inc = find_msys2_include()
-    eng_argv = ["clang", "-std=c23", "-O2", f"-I{_p(ENGINE)}"]
-    if msys2_inc:
-        eng_argv += [f"-I{_p(msys2_inc)}"]
-    eng_files = sorted(ENGINE.glob("*.c"))
-    add(eng_files, eng_argv, "phone/engine")
-
-    # feng_neon.c 的 `<arm_neon.h>` 在 `#if defined(__aarch64__)` 里，
-    # x86 主机上这一整块被预处理跳过，所以不需要 arm 的 sysroot 也能正常提示。
-
-    # --- Android JNI 层（复用手机引擎的头）----------------------------------
-    jni = JNI / "feng_jni.c"
-    if jni.exists():
-        ndk = find_ndk()
-        jni_argv = ["clang", "-std=c23", "-O2", f"-I{_p(ENGINE)}"]
-        if ndk:
-            for abi in ("arm64-v8a",):
-                sysroot = ndk / "toolchains" / "llvm" / "prebuilt"
-                for pre in sysroot.glob("*"):
-                    inc = pre / "sysroot" / "usr" / "include"
-                    if inc.is_dir():
-                        jni_argv += [f"-I{_p(inc)}"]
-                        break
-            jni_argv.append("--target=aarch64-linux-android")
-        add([jni], jni_argv, "android/jni")
 
     # --- CUDA 后端（nvcc 侧是 C++）-----------------------------------------
     cuda_inc = find_cuda_include()

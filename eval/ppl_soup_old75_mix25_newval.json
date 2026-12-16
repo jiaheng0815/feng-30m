@@ -1,0 +1,11 @@
+{
+ "model": "v4\\soup_old75_mix25",
+ "data": "data\\v4_val.jsonl",
+ "samples": 633,
+ "assistant_tokens": 83876,
+ "all_tokens": 106507,
+ "nll_assistant": 366536.00835392997,
+ "nll_all": 477380.54302978516,
+ "ppl_assistant": 79.0416417373204,
+ "ppl_all": 88.42474151695946
+}

@@ -1,0 +1,11 @@
+{
+ "model": "v4\\mlp_a1.5",
+ "data": "data\\v4_val.jsonl",
+ "samples": 633,
+ "assistant_tokens": 83876,
+ "all_tokens": 106507,
+ "nll_assistant": 366798.50244193524,
+ "nll_all": 477756.724401474,
+ "ppl_assistant": 79.28939393634738,
+ "ppl_all": 88.73760877762155
+}
