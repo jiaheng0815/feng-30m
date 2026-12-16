@@ -55,6 +55,15 @@ fea3a462f82419a14eff42780569ba3beb6ad0e9cfb0af1df2a9311905e0b849  board/model_ex
 四包顶层目录分别为 `feng-30m-v5.0` / `feng-30m-v5.0-engine` / `feng-30m-v5.0-embed` /
 `feng-30m-v5.0-embed-firmware`，各包带 `SHA256SUMS`。
 
+本次实际构建产物（2026-12-16，可复算）：
+
+| 包 | 字节数 | sha256 |
+|---|---:|---|
+| `feng-30m-v5.0-release.zip` | 136,948,192 | `a40981668cc8dbf0538bf7b90c29e93a3dffee8f691dfdcb81c4f3117c8bdda1` |
+| `feng-30m-v5.0-engine.zip` | 317,201 | `025a869a2e3f3194310cca5a59875ad44204f69fa55514416053db37fc5bf0ab` |
+| `feng-30m-v5.0-embed-release.zip` | 16,167,091 | `204eef992499a1063908e2f7e49cf0a07c33758c4f60b9c0afd6d751bef21faa` |
+| `feng-30m-v5.0-embed-firmware.zip` | 16,472,398 | `a3c1a7290d2672f2ebff0055a3e229c4ee7b5ccc44d58a744528e3313102c743` |
+
 ### 发布数据
 
 - `datasets/v4_teacher.jsonl` ← `data/v4_teacher.jsonl`：旧教师 34,143 条（20,624,422 B）。
