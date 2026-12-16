@@ -1,7 +1,7 @@
 {
   "_comment": "发布产物的唯一权威清单。权重不入库（体积），但哈希必须入库——否则换机器/硬盘坏了，这个项目只剩推理代码。校验：python tools/verify_weights.py",
   "version": "5.0 / 5.0-embed",
-  "commit_at_release": "PENDING",
+  "commit_at_release": "fb4de30",
   "artifacts": [
     {
       "path": "board/model_export_5.0-embed/model.bin",
