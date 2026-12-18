@@ -53,6 +53,7 @@ LOCAL_PREFIXES = ("archive/", "v2/", "student/", "phone/", "v3_", "v3/", "data/"
                   # ⚠️ 新增阶段目录后记得加进来，否则本地（目录在）过、CI（干净 clone）炸。
                   "v4/sft_smoke/", "v4/sft_pc/", "v4/sft_pc2/", "v4/qat_board/",
                   "v4/retr_sft/", "v4/retr_sft2/",
+                  "v4/sft_qwen4/", "v4/retr_qwen4/", "v4/patch_qwen4/",
                   # 后训练/反量化产物（权重 gitignore，干净 clone 上目录不存在）
                   "v4/patch_name", "v4/4.0-", "v4/base_v319b6_deq/",
                   "v4/qat32k", "v4/retr_sft4/",
@@ -61,6 +62,8 @@ LOCAL_PREFIXES = ("archive/", "v2/", "student/", "phone/", "v3_", "v3/", "data/"
                   "v4/sel_", "v4/int_", "v4/warm_", "v4/qat_",
                   "v5/",
                   "board/model_export_", "logs/", "scripts/local_paths.json",
+                  # 发布打包与审查/构建输出：均在 .gitignore 中，只存在于本机。
+                  "dist/", "outputs/",
                   # `esp32/` 是**模型平台仓库里的子目录**（HF / 魔搭的 esp32/model.bin），
                   # 不是本仓库的路径。MODEL_CARD.md 会反复引用它，所以按"允许缺失"处理。
                   "esp32/",
