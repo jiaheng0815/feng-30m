@@ -10,8 +10,9 @@ ARC-Challenge 18.8% 是**显著低于随机线**的答案位置/是否偏置，�
 问题前面，所以 71% 是“带证据的阅读理解”，不是闭卷知识分。README/模型卡必须
 按这个口径描述，不能与闭卷 SciQ 直接比较。
 
-口径：0-shot、dtype=float32、prefix_token_id=0（自训 tokenizer 没有 bos/eos，
-lm-eval 默认会取到 None 而崩溃）；**不套 chat template**，所以测的是 base-LM
+口径：0-shot、dtype=float32、prefix_token_id=0（基准显式固定 <|endoftext|>
+为前缀，不依赖 tokenizer 默认 bos/eos；lm-eval 默认取到 None 会崩溃）；
+**不套 chat template**，所以测的是 base-LM
 续写概率，不是部署时的对话分布。
 
 用法：

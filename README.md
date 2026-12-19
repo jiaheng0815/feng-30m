@@ -224,14 +224,19 @@ ids = tok.apply_chat_template([{"role": "user", "content": "你是谁？"}],
                               add_generation_prompt=True, return_tensors="pt").to(model.device)
 out = model.generate(ids, max_new_tokens=96, do_sample=False,
                      repetition_penalty=1.25, no_repeat_ngram_size=6,
-                     pad_token_id=3, eos_token_id=0)
-print(tok.decode(out[0][ids.shape[1]:], skip_special_tokens=True))
+                     pad_token_id=3, eos_token_id=[0, 2])
+print(tok.decode(out[0][ids.shape[1]:], skip_special_tokens=False)
+      .split("<|im_end|>")[0].strip())
 ```
+
+`eos_token_id=[0, 2]` stops on both `<|endoftext|>` and the chat turn end `<|im_end|>`.
+Decode raw tokens before truncating at `<|im_end|>`; using `skip_special_tokens=True` first removes the
+marker and lets the model's next generated turn leak into the answer.
 
 ## Standard Benchmarks (English, 0-shot)
 
 We use EleutherAI lm-evaluation-harness v0.4.13 for **SciQ** and **PIQA**, fp32,
-`prefix_token_id=0` (the self-trained tokenizer has no bos/eos).
+`prefix_token_id=0` (the benchmark pins `<|endoftext|>` as the prefix explicitly).
 Reproduce on the current weights: `python scripts/bench_standard.py --model v5/5.0 --tag v5_0`.
 
 > **The last recorded run is on v4.0 weights (historical reference, shown below); this release record has no

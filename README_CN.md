@@ -216,14 +216,19 @@ ids = tok.apply_chat_template([{"role": "user", "content": "你是谁？"}],
                               add_generation_prompt=True, return_tensors="pt").to(model.device)
 out = model.generate(ids, max_new_tokens=96, do_sample=False,
                      repetition_penalty=1.25, no_repeat_ngram_size=6,
-                     pad_token_id=3, eos_token_id=0)
-print(tok.decode(out[0][ids.shape[1]:], skip_special_tokens=True))
+                     pad_token_id=3, eos_token_id=[0, 2])
+print(tok.decode(out[0][ids.shape[1]:], skip_special_tokens=False)
+      .split("<|im_end|>")[0].strip())
 ```
+
+`eos_token_id=[0, 2]` 同时把 `<|endoftext|>` 和对话轮结束符 `<|im_end|>` 作为停止符。
+解码时先保留原始控制符，再按 `<|im_end|>` 截断；如果先 `skip_special_tokens=True`，标记会被删掉，
+模型续写的下一轮会混进答案。
 
 ## 标准基准（英文，0-shot）
 
 用 EleutherAI lm-evaluation-harness v0.4.13 测 **SciQ** 与 **PIQA** 两项，fp32，
-`prefix_token_id=0`（自训 tokenizer 没有 bos/eos）。
+`prefix_token_id=0`（基准显式固定前缀为 `<|endoftext|>`）。
 在现行权重上复现：`python scripts/bench_standard.py --model v5/5.0 --tag v5_0`。
 
 > **最后一次记录是 v4.0 权重上的运行（历史参照，见下表）；本次发布记录没有单独的 v5.0 lm-eval 数字。**

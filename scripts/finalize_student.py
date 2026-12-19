@@ -62,9 +62,13 @@ def main():
     from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained(dest)
     tok.chat_template = CHAT_TEMPLATE
+    tok.bos_token = "<|im_start|>"
+    tok.eos_token = "<|im_end|>"
+    tok.pad_token = "<|pad|>"
+    tok.add_special_tokens({"additional_special_tokens": ["<|endoftext|>"]})
     tok.save_pretrained(dest)
     (dest / "generation_config.json").write_text(json.dumps(
-        {"bos_token_id": 1, "eos_token_id": 0, "pad_token_id": 3, "do_sample": True,
+        {"bos_token_id": 1, "eos_token_id": [0, 2], "pad_token_id": 3, "do_sample": True,
          "temperature": 0.7, "top_p": 0.9, "repetition_penalty": 1.15}, indent=2), encoding="utf-8")
     (dest / "MODEL_CARD.md").write_text(
         "# feng-30m\n\n"

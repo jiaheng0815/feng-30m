@@ -126,13 +126,17 @@ messages = [{"role": "user", "content": "你是谁？"}]
 ids = tok.apply_chat_template(messages, add_generation_prompt=True, return_tensors="pt").to(model.device)
 out = model.generate(ids, max_new_tokens=96, do_sample=False,
                      repetition_penalty=1.25, no_repeat_ngram_size=6,
-                     pad_token_id=3, eos_token_id=0)
-print(tok.decode(out[0][ids.shape[1]:], skip_special_tokens=True))
+                     pad_token_id=3, eos_token_id=[0, 2])
+print(tok.decode(out[0][ids.shape[1]:], skip_special_tokens=False)
+      .split("<|im_end|>")[0].strip())
 # 我是 feng，一个由个人开发者 jiaheng 独立开发训练的 AI。
 ```
 
 > chat template 已写进 `tokenizer_config.json`，`apply_chat_template` 开箱可用；
 > 旧版 transformers 请把 `dtype=` 换成 `torch_dtype=`。
+>
+> `eos_token_id=[0, 2]` 同时覆盖 `<|endoftext|>` 和对话轮结束符 `<|im_end|>`；
+> 解码要先保留控制符再按 `<|im_end|>` 截断，不能先用 `skip_special_tokens=True` 删掉标记。
 
 不用 chat template 时，手写提示词的等价格式（板端与评测用的就是它）：
 

@@ -165,14 +165,17 @@ ids = tok.apply_chat_template([{"role": "user", "content": "你是谁？"}],
 ids = torch.tensor([tok(ids, add_special_tokens=False)["input_ids"]], device="cuda")
 out = model.generate(ids, max_new_tokens=96, do_sample=False,
                      repetition_penalty=1.25, no_repeat_ngram_size=6,
-                     pad_token_id=3, eos_token_id=0)
-print(tok.decode(out[0][ids.shape[1]:], skip_special_tokens=True)
+                     pad_token_id=3, eos_token_id=[0, 2])
+print(tok.decode(out[0][ids.shape[1]:], skip_special_tokens=False)
       .split("<|im_end|>")[0].strip())
 ```
 
 > 采样器建议直接用**贪心 + `repetition_penalty=1.25` + `no_repeat_ngram_size=6`**——
 > 评测与板端共用这套解码参数，**换成别的参数输出会明显变差**。
 > 若只做短回答评测，用贪心、不加重复惩罚也可以（`h1`/`h2` 口径）。
+>
+> `eos_token_id=[0, 2]` 同时覆盖 `<|endoftext|>` 和对话轮结束符 `<|im_end|>`；
+> 解码时先保留控制符再截断，若先 `skip_special_tokens=True` 会删掉标记，下一轮输出会混进答案。
 
 ## ESP32 部署
 
